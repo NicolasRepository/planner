@@ -2,6 +2,402 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correções da revisão semântica v1 da integração Supabase
+  (`2026-12-31-210515-review.md`, veredito NEEDS_CHANGES).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os 5 achados do review (1 bloqueante de
+  perda de dados + 4 relacionados). Só código de aplicação e testes mudaram; o schema SQL
+  e os docs da FEAT-002 ficaram intactos.
+  - **BLOQUEANTE — load falho não pode mais sobrescrever o backend (risco real de perda
+    de dados).** Antes, `SupabasePlannerRepository.load()` engolia QUALQUER erro e devolvia
+    `createDefaultState()` (as 2 categorias semeadas), indistinguível de um backend
+    genuinamente vazio. O `PlannerApp` adotava isso como estado vivo, marcava `mounted` e o
+    efeito de persistência gravava de volta — fazendo upsert dos 2 padrões e delete-missing
+    de TODAS as linhas reais. Em `localStorage` o estrago era local; num backend Supabase
+    durável/compartilhado, um único erro transitório de leitura APAGAVA os dados reais.
+    - **Correção (contrato):** `AsyncPlannerRepository.load()` agora devolve um tipo
+      discriminado `PlannerLoadResult = { ok: true; state } | { ok: false; state }`
+      (em `lib/planner/repository.ts`), em vez de um `PlannerState` cru. Mantém a garantia
+      de NUNCA lançar para a UI (prevencao-de-erros.md), mas separa "vazio/OK" de "falha".
+    - `SupabasePlannerRepository.load()`: sucesso -> `{ ok: true, state }` (inclusive quando
+      o backend está vazio); erro -> loga o erro bruto no servidor e devolve
+      `{ ok: false, state: createDefaultState() }` (o `state` acompanha só para render
+      seguro, mas `ok: false` diz "não grave isto de volta").
+    - `AsyncLocalStoragePlannerRepository.load()`: sempre `{ ok: true, state }` (o
+      localStorage não lança e o blast radius é o navegador local).
+    - **`PlannerApp.tsx`:** nova flag `persistEnabled`, ligada SÓ após um load bem-sucedido;
+      o efeito de save só dispara com `persistEnabled`. Em load falho, a sessão fica
+      efetivamente SOMENTE-LEITURA, mostra um aviso NÃO bloqueante (`role="alert"`, pt-BR) e
+      não grava nada por cima do backend. O esqueleto/`mounted` e a SSR-safety foram
+      preservados (o `mounted` vira true após o load em qualquer caso).
+  - **Issues 4 e 5 (ramo "apaga tudo" e "save sempre deleta") — resolvidos pelo mesmo
+    portão:** como o `save()` agora só roda depois de um load REAL bem-sucedido, o ramo
+    `deleteMissing` com `keepIds` vazio (apaga tudo) só acontece a partir de uma ação
+    genuína do usuário ("removi tudo"), nunca do fallback de erro.
+  - **Issue 2 (save não-atômico / falha silenciosa):** mantida a ordem SEGURA
+    write-before-delete (upserts das duas tabelas ANTES de qualquer delete; apaga
+    `time_entries` antes de `categories`), agora documentada em comentário — uma falha no
+    meio nunca apaga antes de inserir o substituto. O `save()` agora RE-LANÇA após logar
+    (antes engolia o erro), e o `PlannerApp` captura no `.catch` do efeito e acende o mesmo
+    aviso. Decisão: transação/RPC única no banco ficou FORA DE ESCOPO (exigiria função
+    server-side e não é necessária para limitar o risco); o resíduo (dois round-trips não
+    são um replace-all atômico) está documentado como limitação conhecida e trilha de
+    evolução.
+  - **Issue 3 (filtro delete-missing nunca exercitado):** o stub em memória do
+    `SupabaseClient` agora CAPTURA os argumentos de `.delete().not(column, operator, value)`.
+    Novos testes afirmam o filtro exato do ramo `in (...)` (valores `'(e1)'` e `'(c1,c2)'`)
+    E do ramo "apaga tudo" com `keepIds` vazio (`.not('id','is',null)`).
+  - **Testes adicionais (sem rede):** em `PlannerApp.test.tsx`, um `FailingLoadRepository`
+    (load -> `{ ok: false }`) prova que NENHUM `save()` é chamado após load falho, mesmo
+    depois de o usuário interagir, e que o banner de aviso aparece. Em
+    `supabase-repository.test.ts`, `load()` passou a ser verificado pela nova forma `ok`
+    (sucesso com dados, sucesso vazio, falha), e o teste de erro no `save()` agora espera
+    REJEIÇÃO (o repositório re-lança).
+  - **Arquivos:** `lib/planner/repository.ts`, `lib/planner/supabase-repository.ts`,
+    `components/planner/PlannerApp.tsx`, `lib/planner/supabase-repository.test.ts`,
+    `components/planner/PlannerApp.test.tsx`. Nenhuma mudança em SQL/docs (FEAT-002 intacta).
+  - **Validação:** não rodável localmente (registro npm 403, AGENTS.md §5); revisão de
+    código + correto por construção; CI (Node 22) é o gate. Atenção mantida ao
+    `no-empty-interface` do `next lint` — `PlannerLoadResult` é um `type` (união), não
+    interface.
+  - **Pendências:** replace-all do `save()` segue não-atômico por design (dois round-trips;
+    RPC transacional é a evolução); sem auth ainda (dados públicos sob a política anon).
+
+- **2026-12-31** — **FEAT-002: schema SQL versionado (tabelas + índices + RLS) e runbook
+  manual de setup do Supabase.** Na branch `issue/planner-horas-trabalhadas`, fechamento do
+  lote Supabase: só SQL, Markdown e registro vivo (NENHUM código de aplicação tocado). O
+  schema casa exatamente com o contrato de colunas que a FEAT-001 já mapeia em
+  `lib/planner/supabase-repository.ts`.
+  - **Visão geral do lote Supabase (FEAT-001 + FEAT-002):** persistência continua atrás da
+    interface `PlannerRepository`; a FEAT-001 criou o contrato ASSÍNCRONO
+    (`AsyncPlannerRepository`), o `SupabasePlannerRepository`, o cliente
+    `lib/supabase/client.ts` e a FÁBRICA `createPlannerRepository()` que faz AUTO-SELEÇÃO
+    (env presente -> Supabase; ausente -> `localStorage`). A FEAT-002 entrega a parte que o
+    usuário aplica manualmente.
+  - **`supabase/migrations/0001_init_planner.sql` (novo):**
+    - `categories (id uuid pk default gen_random_uuid(), name text not null, color text not
+      null check (color in ('blue','green','orange','purple','red','teal')))` — o CHECK bate
+      com `COLOR_KEYS` em `lib/planner/types.ts`.
+    - `time_entries (id uuid pk default gen_random_uuid(), category_id uuid not null
+      references categories(id) ON DELETE CASCADE, day date not null, hours numeric not null
+      check (hours >= 0), note text)`. A coluna de data é `day` (o domínio `TimeEntry.date`
+      mapeia para `day`, NÃO `date`), como já fixado pelos mapeadores da FEAT-001.
+    - Índices `time_entries_category_id_idx` e `time_entries_day_idx` para as consultas de
+      agregação/heatmap.
+    - **ON DELETE CASCADE** espelha a cascata de `removeCategory` no domínio e a estratégia
+      de delete do `save()` do repositório.
+  - **Decisão de RLS (chave):** `enable row level security` nas DUAS tabelas + políticas
+    EXPLÍCITAS por operação (select/insert/update/delete), seguindo
+    `docs/prevencao-de-erros.md` (nunca confiar só no GRANT; o RLS é que restringe). Como a
+    fase é SINGLE-USER, client-side, usa a chave ANON e NÃO tem auth, as políticas liberam
+    tudo para o papel `anon`. Implicação documentada em comentário SQL e no runbook: os
+    dados ficam EFETIVAMENTE PÚBLICOS (quem tem URL + chave anon lê/escreve). Incluída, toda
+    COMENTADA, a variante por usuário (coluna `user_id uuid default auth.uid()` + políticas
+    `using (auth.uid() = user_id)` para `authenticated`) como trilha de evolução quando
+    houver Supabase Auth. NÃO foi implementado fluxo de login (fora de escopo desta fase).
+  - **`docs/supabase-setup.md` (novo, pt-BR):** runbook numerado que o usuário segue sozinho
+    — (1) criar projeto e copiar Project URL + anon public key; (2) rodar a migration no SQL
+    Editor e CONFIRMAR que salvou/rodou (conteúdo colado em painel pode falhar em silêncio);
+    (3) copiar `.env.example` -> `.env.local` e preencher as duas `NEXT_PUBLIC_SUPABASE_*`;
+    (4) na Vercel, adicionar as mesmas variáveis em Production + Preview e redeploy; (5)
+    explicação da auto-seleção (env presente -> Supabase; ausente -> localStorage) e
+    reafirmação da implicação de segurança RLS/anon com ponteiro para a variante por
+    usuário. Sem credenciais reais.
+  - **`README.md`:** nova seção "Persistência / Supabase" resumindo a auto-seleção e que o
+    setup é manual, com link para `docs/supabase-setup.md`.
+  - **`anotacoes/stack-e-deploy.md`:** "Alvo de deploy" agora registra Vercel (deploy) +
+    Supabase/Postgres (backend por `NEXT_PUBLIC_SUPABASE_*`) com fallback `localStorage`,
+    como entendimento atual.
+  - **Validação:** SQL NÃO roda nesta sandbox (sem banco) — verificação por REVISÃO, cruzando
+    nomes/tipos de coluna com `lib/planner/supabase-repository.ts` e `types.ts`; o usuário
+    roda a migration manualmente. Mudança só de SQL/Markdown/registro vivo, então sem
+    build/test/typecheck/lint (e o registro npm segue em 403 nesta janela; o CI, Node 22, é
+    o gate). Lembrete herdado da FEAT-001: adicionar `@supabase/supabase-js` dessincroniza o
+    `package-lock.json`, que precisa ser regenerado num runner (`gerar-package-lock.yml`).
+  - **Pendências:** sem autenticação ainda — sob a política `anon`-permissiva os dados são
+    públicos (mitigação = adotar a variante por usuário comentada na migration quando houver
+    Auth); edição/remoção de lançamentos individuais pela UI ainda não exposta.
+
+- **2026-12-31** — **FEAT-001: Supabase como backend selecionável atrás da abstração
+  `PlannerRepository` (ponte síncrono -> assíncrono + auto-seleção).** Na branch
+  `issue/planner-horas-trabalhadas`, implementado todo o código de aplicação/config/testes
+  da integração Supabase (o schema SQL e o runbook de setup são a FEAT-002).
+  - **`lib/supabase/client.ts`:** lê `NEXT_PUBLIC_SUPABASE_URL` e
+    `NEXT_PUBLIC_SUPABASE_ANON_KEY` de `process.env` (SEM credenciais hard-coded). Exporta
+    `hasSupabaseEnv()` (true só quando AMBAS presentes e não-vazias após trim) e
+    `getSupabaseBrowserClient()` (singleton PREGUIÇOSO via `createClient`; lança Error pt-BR
+    claro se faltar config, para falhar alto em vez de criar cliente inválido).
+  - **Contrato assíncrono em `lib/planner/repository.ts`:** adicionada a interface
+    `AsyncPlannerRepository { load(): Promise<PlannerState>; save(state): Promise<void> }`
+    e a classe `AsyncLocalStoragePlannerRepository` (adaptador fino que envolve a
+    `LocalStoragePlannerRepository` e devolve `Promise.resolve(...)`). A `PlannerRepository`
+    síncrona, `STORAGE_KEY`, `createDefaultState` e os helpers imutáveis foram MANTIDOS sem
+    renomear (retrocompatibilidade).
+  - **`lib/planner/supabase-repository.ts`:** `SupabasePlannerRepository implements
+    AsyncPlannerRepository`. Cliente INJETÁVEL no construtor (default
+    `getSupabaseBrowserClient()`) para que os testes passem um stub em memória — nenhum
+    import real de `@supabase/supabase-js` em runtime de teste. `load()` seleciona
+    `categories` e `time_entries`, mapeia snake_case -> domínio e, em qualquer erro, loga o
+    erro BRUTO no console e cai em `createDefaultState()` (NUNCA lança para a UI, conforme
+    `docs/prevencao-de-erros.md`). `save()` faz upsert das linhas presentes e apaga as
+    removidas do estado. Helpers puros exportados para teste:
+    `rowToCategory`/`categoryToRow`/`rowToEntry`/`entryToRow`. Nomes de coluna fixados
+    (devem bater com a SQL da FEAT-002): `categories(id, name, color)` e
+    `time_entries(id, category_id, day, hours, note)`. A chave de dia `YYYY-MM-DD` é usada
+    como está (coluna `day`), sem reconverter por Date/UTC.
+  - **`lib/planner/create-repository.ts`:** `createPlannerRepository()` devolve
+    `SupabasePlannerRepository` quando `hasSupabaseEnv()` é true, senão
+    `AsyncLocalStoragePlannerRepository` (env presente -> Supabase; ausente -> localStorage).
+  - **`components/planner/PlannerApp.tsx`:** prop passou a `AsyncPlannerRepository` (default
+    via `createPlannerRepository()` em vez de `new LocalStoragePlannerRepository()`). O
+    efeito de montagem agora AGUARDA `repo.load()` com flag `cancelled` (guarda contra
+    setState após desmontar); o efeito de persistência trata a Promise de `save()` como
+    fire-and-forget com `.catch` que loga. Esqueleto/`mounted`, filtro e fiação preservados.
+  - **`.env.example`** (raiz): só os NOMES das duas variáveis (valores vazios) + comentário
+    pt-BR. Nenhum `.env`/`.env.local` real criado; `.gitignore` já ignora `.env*`.
+  - **Testes co-locados, sem rede:** `lib/supabase/client.test.ts` (hasSupabaseEnv true/false
+    alternando `process.env`, salvando/restaurando); `lib/planner/create-repository.test.ts`
+    (factory por presença de env, com `vi.mock('@/lib/supabase/client')` para não criar
+    cliente real); `lib/planner/supabase-repository.test.ts` (round-trip dos helpers incl.
+    `category_id`<->`categoryId` e nota opcional + `load`/`save` com STUB em memória do
+    `SupabaseClient`, incluindo o fallback erro -> `createDefaultState()`). O
+    `PlannerApp.test.tsx` passou a injetar `AsyncLocalStoragePlannerRepository` (os `waitFor`
+    já cobrem o load assíncrono).
+  - **Dependência:** `@supabase/supabase-js` adicionado em `dependencies` (`^2.45.0`);
+    `overrides` intactos; `package-lock.json` NÃO editado à mão (CI cai de `npm ci` para
+    `npm install` nesta janela; o orquestrador regenera o lock via
+    `gerar-package-lock.yml`).
+  - **Build sem env:** com as variáveis ausentes, o factory devolve o caminho localStorage e
+    `getSupabaseBrowserClient()` não é chamado, então `next build` não quebra — não é preciso
+    dummy `NEXT_PUBLIC_*` no `ci.yml`.
+  - **Não validado localmente (403):** sem `npm`/`vitest`/`typecheck`/`lint`/`build` nesta
+    sandbox (registro npm indisponível, AGENTS.md §5). Validação por revisão + código correto
+    por construção; CI (`.github/workflows/ci.yml`, Node 22) é o gate.
+  - **Pendências (para a FEAT-002 e além):** schema SQL versionado + RLS e o runbook de setup
+    manual (criar projeto, rodar migration, setar env na Vercel/local) ficam na FEAT-002; sem
+    auth ainda (sob a política anon-permissiva os dados são efetivamente públicos — decisão a
+    documentar na FEAT-002). Esta FEAT atende o pedido de steering sobre "integração do banco
+    Vercel + Supabase": agora é um lote planejado e em execução.
+
+- **2026-12-31** — **Correção de 3 asserções ambíguas em testes do planner (sem tocar em produção).**
+  Na branch `issue/planner-horas-trabalhadas`, o `vitest` acusava 3 falhas por
+  `getByText` encontrando múltiplos elementos. A causa eram as próprias asserções, não a
+  aplicação; só os arquivos de teste foram alterados.
+  - **`components/planner/Summary.test.tsx`:** quando o total do período é igual ao valor
+    da única categoria, o texto (ex.: `2h`) aparece tanto no total geral
+    (`<p class="text-2xl font-semibold">`) quanto na linha de detalhamento
+    (`<span class="font-medium">`). Adicionado o helper `getTotalGeral()` (mesmo padrão do
+    `PlannerApp.test.tsx`: localiza o rótulo "Total de horas" e lê o `nextElementSibling`)
+    e trocado `getByText('2h')` por `expect(getTotalGeral()).toBe('2h')` nos testes
+    "respeita o filtro por categoria" e "soma apenas os lançamentos dentro da janela
+    informada". Intenção de cada teste preservada.
+  - **`components/planner/PlannerApp.test.tsx`:** "Leitura técnica" aparece em 3 lugares
+    (lista do gerenciador, `<option>` do seletor "Categoria" e `<option>` do filtro
+    "Atividade"). A asserção de que a categoria foi criada passou a usar
+    `getByRole('button', { name: 'Excluir Leitura técnica' })`, exclusivo da linha da
+    lista do gerenciador, desambiguando sem mascarar nada.
+  - **Validação:** local NÃO rodável (registro npm 403, sem `node_modules`, conforme
+    AGENTS.md seção 5). Correção por revisão; CI é o gate autoritativo.
+  - **Pendência registrada (fora de escopo desta correção):** foi pedido "integração do
+    banco Vercel + Supabase". O projeto é, por decisão de arquitetura (ver task.json e
+    context.json), client-side com persistência em localStorage atrás da interface
+    `PlannerRepository`, justamente para permitir trocar por um backend depois. Integrar
+    Supabase é uma feature nova (schema, RLS, variáveis de ambiente no painel — itens
+    "fora de escopo"/manuais pelo AGENTS.md seção 4) e NÃO foi feita aqui; deve ser
+    planejada como lote próprio.
+
+- **2026-12-31** — **Correções da revisão semântica do planner (5 pontos).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os achados do review
+  `2026-12-31-201739-review.md`. Quatro correções de código + 1 justificativa.
+  - **1. Intensidade do heatmap limitada à janela renderizada (antes normalizava sobre
+    TODOS os lançamentos).** Em `lib/planner/aggregate.ts` foi adicionado o helper puro
+    `maxHoursInRange(entries, dayKeys, opts?)`: o maior total diário considerando apenas
+    os dias da janela (aceita `Iterable<string>` ou `Set`), com filtro opcional por
+    categoria. O `Heatmap.tsx` passou a derivar o conjunto de dias visíveis das colunas
+    de `buildHeatmapWeeks` (ignorando posições de preenchimento `''`) e a calcular `max`
+    via `maxHoursInRange` sobre esse conjunto. Assim, um lançamento fora da janela (ex.:
+    um dia gigante no ano seguinte) não achata mais as cores das células visíveis.
+  - **2. "Resumo do período" agora bate com a janela do heatmap (antes somava tudo,
+    ilimitado no tempo, apesar do texto "do período").** Novo helper puro
+    `totalHoursInRange(entries, dayKeys, opts?)` em `aggregate.ts`. `Summary.tsx` recebe
+    uma prop obrigatória `dayKeys` (a mesma janela do heatmap) e soma total + detalhamento
+    só dentro dela; título ajustado para "Resumo do período" (coerente com o estado vazio
+    "Nenhuma hora registrada no período."). `PlannerApp.tsx` calcula a janela uma vez
+    (`buildHeatmapWeeks(endKey, weeks)` → `Set` de chaves de dia) e injeta no `Summary`,
+    garantindo que heatmap e resumo concordem sempre.
+  - **3. Eixos ARIA da grade do heatmap corrigidos (antes cada coluna-semana era um
+    `role="row"`, transpondo a leitura para a AT).** A grade foi transposta: agora são 7
+    `role="row"` (um por dia da semana, domingo..sábado), cada linha abre com um
+    `role="rowheader"` nomeado (`aria-label` com o nome completo do dia; rótulo visual
+    esparso Seg/Qua/Sex via `<span aria-hidden>`), seguido de uma `role="gridcell"` por
+    semana. A leitura por AT passou a seguir o layout visual. Rótulos de mês realinhados
+    com `pl-[calc(1.75rem+3px)]`.
+  - **4. Células de preenchimento saíram da semântica de grade (antes eram
+    `role="gridcell"` + `aria-hidden`, estrutura inconsistente).** As posições vazias
+    (fora do intervalo) agora são `<div aria-hidden>` SEM `role`, ficando fora da árvore
+    de acessibilidade; só os dias reais são `gridcell`.
+  - **5. Hook `.githooks/commit-msg` (identidade de commit): MANTIDO de propósito.** Não é
+    defeito a reverter: editar os placeholders para `NicolasRepository` /
+    `nicolasalmeidafaria@gmail.com` é passo de setup OBRIGATÓRIO pelo AGENTS.md (seções 3 e
+    8) e pela tarefa. Já está no seu próprio commit `chore` (`5b890d0`), separado das
+    features. Nenhuma mudança feita neste item.
+  - **Testes (co-locados, exercitam o novo comportamento; falham em regressão):**
+    - `lib/planner/aggregate.test.ts`: cobertura de `totalHoursInRange` (soma só na
+      janela, Set, filtro por categoria, janela vazia) e `maxHoursInRange` (inclui o teste
+      de que um dia de 100h FORA da janela não eleva o `max` da janela).
+    - `components/planner/Summary.test.tsx`: passa `dayKeys`; novo teste de que
+      lançamentos fora da janela não entram no total/detalhamento e estado vazio por janela.
+    - `components/planner/Heatmap.test.tsx`: ajustado para a nova estrutura (7 linhas =
+      dias da semana, `rowheader` nomeado Domingo/Sábado), teste de que preenchimento NÃO
+      é `gridcell`, e teste de que a intensidade escala pela janela visível (dia fora da
+      janela não achata a cor).
+  - **Racional de API:** os dois helpers de janela ficaram puros em `aggregate.ts` (com
+    teste unitário próprio) em vez de inline nos componentes, para manter a lógica
+    testável e reutilizável. `totalHours`/`hoursByDay` continuam exportados (ainda usados).
+  - **Não validado localmente (403):** registro npm indisponível nesta sandbox, então sem
+    `npm`/`vitest`/`typecheck`/`lint`/`build` locais (AGENTS.md §5). Validação por revisão
+    de código e código correto por construção; o CI (`.github/workflows/ci.yml`, Node 22) é
+    o gate autoritativo.
+  - **Pendências inalteradas:** edição/remoção de lançamentos individuais pela UI ainda não
+    exposta (`upsertEntry`/`removeEntry` existem); validação element-level do shape no
+    repositório (hoje só confere que `categories`/`entries` são arrays).
+
+- **2026-12-11** — **FEAT-003: fiação do app — container client-side do planner,
+  página inicial e metadata do produto.** Encerrada na branch
+  `issue/planner-horas-trabalhadas` (a partir de `develop`) a composição do planner,
+  conectando a camada de domínio (FEAT-001) aos componentes de UI (FEAT-002).
+  - **`components/planner/PlannerApp.tsx` ('use client'):** container único que mantém
+    `{ categories, entries }` (via `PlannerState`) e `filterCategoryId` em estado React.
+    Carrega do repositório **somente após montar** (`useEffect` + flag `mounted`) para
+    evitar divergência de hidratação SSR/cliente; enquanto não monta, renderiza um
+    **esqueleto** com `aria-busy`/texto `sr-only` (ver `docs/prevencao-de-erros.md`).
+    Persiste a cada mudança de estado com um segundo `useEffect` (só depois de montado,
+    para não sobrescrever o storage com o estado padrão). Fia os callbacks aos helpers
+    imutáveis de `repository.ts`: `addCategory`/`renameCategory`/`removeCategory`
+    (remoção em CASCATA dos lançamentos) e `upsertEntry`. O `filterCategoryId` flui para
+    `Heatmap` e `Summary`, que o repassam às funções de agregação; se a categoria
+    filtrada é removida, o filtro volta a "Todas". Heatmap de 53 semanas terminando hoje
+    (`toDayKey(new Date())`).
+  - **Injeção de repositório:** `PlannerApp` aceita `repository?: PlannerRepository`
+    (padrão `LocalStoragePlannerRepository`). Mantém a UI falando só com a interface e
+    permite testes determinísticos. **`test/helpers.tsx` não mudou** (sem Context/provider
+    novo — o estado vive no próprio container).
+  - **`app/page.tsx`:** deixa de ser placeholder; Server Component fino com um único
+    `<h1>` pt-BR ("Planner de horas") + descrição curta, layout mobile-first
+    (`max-w-5xl`, padding responsivo) renderizando `<PlannerApp />`.
+  - **`app/layout.tsx`:** metadata do produto em pt-BR (title default "Planner de horas"
+    + template "%s · Planner de horas", description sobre registrar horas trabalhadas);
+    `lang="pt-BR"` mantido. Removido o placeholder "Web Template".
+  - **Teste de integração `components/planner/PlannerApp.test.tsx`:** com `localStorage`
+    limpo em `beforeEach`, exercita o caminho REAL de wiring + agregação — adicionar
+    categoria + registrar horas aumenta o total do Resumo e deixa a célula do heatmap de
+    hoje com `data-level > 0`; aplicar o filtro de atividade restringe o total à
+    categoria. Nada de valores estáticos: tudo derivado dos lançamentos, então o teste
+    quebra se a agregação/fiação for revertida.
+  - **Decisões e racional:**
+    - **Persistência em `localStorage` por trás da interface `PlannerRepository`:** não há
+      backend/serviços disponíveis ou permitidos neste ambiente e o usuário não pode
+      fornecer credenciais; a interface deixa um backend real substituir o storage depois
+      sem tocar na UI.
+    - **Guarda de montagem (skeleton):** evita _hydration mismatch_ (o HTML do servidor não
+      conhece o `localStorage`) e dá percepção de carregamento.
+    - **Estado no container, sem provider novo:** o escopo é uma página única; um Context
+      seria abstração desnecessária (YAGNI). Se surgirem múltiplos consumidores, extrair
+      para um `PlannerProvider` e registrá-lo em `renderWithProviders`.
+  - **Sem novas dependências npm** (React 18, Tailwind, lucide-react já presentes);
+    `package.json` inalterado, logo **não é preciso regenerar `package-lock.json`**.
+  - **Validação:** por revisão de código + CI (registro npm retorna 403 no sandbox, então
+    sem `install`/`test`/`build`/`typecheck`/`lint` locais, conforme AGENTS.md §5). O CI
+    (`.github/workflows/ci.yml`, Node 22) é a porta autoritativa.
+  - **Pendências:** troca futura por backend real (implementar outro `PlannerRepository`);
+    edição/remoção de lançamentos individuais pela UI ainda não exposta (helpers
+    `upsertEntry`/`removeEntry` já existem); métricas de performance (Lighthouse/CWV) só
+    mensuráveis em CI/preview.
+
+- **2026-12-10** — **FEAT-002: componentes de UI do planner em `components/planner/`
+  + primitivos shadcn em `components/ui/` + `lib/planner/palette.ts`.** Criados na branch
+  `issue/planner-horas-trabalhadas` os componentes apresentacionais/interativos sobre a
+  camada de domínio da FEAT-001, com testes Vitest co-locados em pt-BR.
+  - **Primitivos novos (`components/ui/`, padrão do `button.tsx`):** `input.tsx`,
+    `label.tsx` (cva + `labelVariants`), `select.tsx` (`<select>` nativo estilizado — NÃO
+    usa `@radix-ui/react-select`, que não está instalado), `card.tsx` (Card/CardHeader/
+    CardTitle/CardDescription/CardContent/CardFooter). Cada um com `*.test.tsx`.
+  - **`lib/planner/palette.ts`:** mapeia `PaletteColor` -> classe de swatch
+    (`bg-<cor>-500`) e uma escala de 5 níveis de intensidade (0..4) por cor para o
+    heatmap, mais uma escala neutra (emerald) para a visão sem filtro. `swatchClass` e
+    `intensityClass(color|null, level)`. Classes são literais estáticas (detectáveis pelo
+    scanner do Tailwind); nível 0 = `bg-muted`.
+  - **`components/planner/`:** `Heatmap.tsx` (apresentacional, grade estilo GitHub via
+    `buildHeatmapWeeks`/`hoursByDay`/`intensityLevel`; `title`+`aria-label` por dia com
+    data pt-BR, horas e detalhamento por categoria via `hoursByCategoryForDay` quando sem
+    filtro; rótulos de mês no topo e Seg/Qua/Sex à esquerda; container com overflow-x para
+    não travar scroll no mobile), `CategoryManager.tsx` ('use client'; adicionar com cor,
+    renomear inline, excluir com passo de CONFIRMAÇÃO — exclusão também apaga lançamentos;
+    validação de nome vazio com `role="alert"`), `EntryForm.tsx` ('use client'; data
+    type='date' default hoje via `toDayKey`, categoria `<select>`, horas number step=0.25
+    min=0 inputMode='decimal', nota opcional; valida horas>0 e categoria; protege contra
+    duplo clique via `submitting`; `role="status"` de sucesso), `ActivityFilter.tsx`
+    ('use client'; `<select>` "Todas" => null ou id da categoria), `Summary.tsx`
+    (apresentacional; total via `totalHours` + detalhamento por categoria com swatch,
+    respeitando o filtro). Cada um com `*.test.tsx` (@testing-library/react + user-event,
+    `renderWithProviders`).
+  - **Decisões e racional:**
+    - **Componentes puros de dados + callbacks:** nenhum toca repositório/localStorage; a
+      fiação com persistência fica para a FEAT-003. Interativos marcados `'use client'`;
+      `Heatmap` e `Summary` são apresentacionais (sem `'use client'`).
+    - **`<select>` nativo** em vez de `@radix-ui/react-select` (não instalado) — mantém
+      acessibilidade sem nova dependência.
+    - **Interfaces vazias viraram `type`** em `input.tsx`/`select.tsx` para não acionar
+      `no-empty-interface` do `next lint`.
+    - **Datas:** formatação de dia no tooltip derivada da própria chave `YYYY-MM-DD`
+      (split), sem reconverter via `Date`/UTC; horas formatadas com `toLocaleString('pt-BR')`.
+  - **Sem novas dependências** (só a stack atual: `@radix-ui/react-slot`, `cva`, `clsx`,
+    `tailwind-merge`, `lucide-react`) e **sem edição do `package-lock.json`**. `globals.css`
+    e `tailwind.config.ts` não precisaram mudar (paleta usa classes de cor padrão do
+    Tailwind).
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, AGENTS.md seção 5). Validação por revisão e
+    código correto por construção; o CI (`.github/workflows/ci.yml`) é o gate autoritativo.
+
+- **2026-12-10** — **FEAT-001: camada de domínio + persistência do planner em
+  `lib/planner/` (sem UI).** Criados na branch `issue/planner-horas-trabalhadas` os
+  módulos puros e a persistência client-side, com testes Vitest co-locados em pt-BR.
+  - **Arquivos novos:** `lib/planner/types.ts` (`Category`, `TimeEntry`, `PlannerState`,
+    `COLOR_KEYS`, `PaletteColor`), `lib/planner/id.ts` (`newId` via
+    `crypto.randomUUID()` com fallback `Math.random`), `lib/planner/date.ts`
+    (`toDayKey`/`parseDayKey`/`addDays`/`startOfWeekSunday`/`eachDayInRange`/
+    `buildHeatmapWeeks`), `lib/planner/aggregate.ts` (`hoursByDay`/`totalHours`/
+    `hoursByCategoryForDay`/`intensityLevel`), `lib/planner/repository.ts`
+    (`PlannerRepository`, `LocalStoragePlannerRepository` na chave `planner:v1`,
+    `createDefaultState`, e helpers imutáveis `addCategory`/`renameCategory`/
+    `removeCategory`/`upsertEntry`/`removeEntry`). Testes:
+    `date.test.ts`, `aggregate.test.ts`, `repository.test.ts`.
+  - **Decisões e racional:**
+    - **Datas seguras quanto a fuso:** chaves de dia derivam das partes LOCAIS da `Date`
+      (`getFullYear/Month/Date`), nunca de `toISOString()`, para evitar erro de ±1 dia
+      perto da meia-noite. Teste cobre `new Date(2024,0,1) -> '2024-01-01'`.
+    - **Heatmap estilo GitHub:** `buildHeatmapWeeks` devolve colunas-semana (cada uma com
+      7 posições domingo..sábado), da mais antiga para a mais recente; dias após o
+      `endKey` na semana atual são preenchidos com `''`.
+    - **`intensityLevel`:** 0 quando `hours<=0`; guarda `max<=0 -> 0` (sem divisão por
+      zero); quartis de `max` para 1..4, saturando em 4.
+    - **Repositório nunca lança:** fora do navegador (SSR) ou com `localStorage`
+      inacessível devolve `createDefaultState()`; `JSON.parse` em try/catch e validação de
+      shape antes de confiar no conteúdo. `createDefaultState` semeia "Estudos" (blue) e
+      "Projeto pessoal" (green).
+    - **Helpers imutáveis:** nenhum muta o estado recebido; `removeCategory` apaga em
+      cascata os lançamentos da categoria (coberto por teste); `upsertEntry` substitui por
+      id quando existe, senão adiciona (gera id quando ausente).
+    - **Polyfill de `localStorage`:** adicionado a `test/setup.ts` guardado por
+      `if (!window.localStorage)`, seguindo o estilo dos demais polyfills (matchMedia,
+      ResizeObserver etc.). O jsdom normalmente já provê `localStorage`; o polyfill é
+      salvaguarda e não sobrescreve o nativo.
+  - **Sem novas dependências** (só a stack atual) e **sem edição do `package-lock.json`**.
+    Alias `@/lib/planner/...` usado de forma consistente com o tsconfig/vitest.
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, conforme AGENTS.md seção 5). Validação por
+    revisão de código e código correto por construção; o CI (`.github/workflows/ci.yml`) é
+    o gate autoritativo.
+
 - **2026-12-10** — **Removido o override de `postcss` por causa de `EOVERRIDE`; `postcss`
   segue corrigido via dependência direta.** A regeneração do lock
   (`gerar-package-lock.yml`) e o CI abortaram em `npm install --package-lock-only` com

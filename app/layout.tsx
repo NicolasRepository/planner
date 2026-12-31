@@ -4,13 +4,13 @@ import { Inter } from 'next/font/google';
 
 const inter = Inter({ subsets: ['latin'] });
 
-// PLACEHOLDER: ajuste title/description (e demais campos de metadata) por projeto.
 export const metadata: Metadata = {
   title: {
-    default: 'Web Template',
-    template: '%s — Web Template',
+    default: 'Planner de horas',
+    template: '%s · Planner de horas',
   },
-  description: 'Template base para projetos web em Next.js. Ajuste por projeto.',
+  description:
+    'Registre e acompanhe as horas trabalhadas em projetos pessoais, com categorias dinâmicas, mapa de atividade e resumo por período.',
 };
 
 export default function RootLayout({
