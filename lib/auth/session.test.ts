@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,7 +12,11 @@ import {
 // o Node 22 (e o vitest em ambiente node) expõe globalThis.crypto.subtle, o
 // mesmo que o Edge Runtime usa — logo este teste cobre o caminho do middleware.
 
-const SECRET = 'segredo-de-teste-bem-longo-123456';
+// O valor do segredo é irrelevante para os testes (qualquer string não-vazia e
+// longa serve); geramos em runtime com a crypto nativa do Node para não deixar
+// um literal de alta entropia no fonte, que o gitleaks (generic-api-key)
+// sinalizaria como falso-positivo.
+const SECRET = randomBytes(24).toString('hex');
 
 describe('createSessionToken / verifySessionToken', () => {
   it('faz round-trip: token recém-emitido é válido', async () => {

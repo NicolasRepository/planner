@@ -2,6 +2,33 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Eliminação do literal de alta entropia na origem +
+  fingerprint no gitleaks (PR #4, secret-scan ainda vermelho sob `--redact`).** Na
+  branch `issue/planner-horas-trabalhadas`, a allowlist por valor
+  (`regexes`/`stopwords`) não suprimia o achado porque o CI roda com `--redact`:
+  sob redação, o trecho que a regra `generic-api-key` captura pode diferir do
+  literal inteiro, então o casamento por valor não era confiável. **Correção em
+  duas camadas:**
+  1. **Origem (principal):** em `lib/auth/session.test.ts`, `SECRET` deixou de ser
+     um literal e passou a ser gerado em runtime com a crypto nativa do Node
+     (`import { randomBytes } from 'node:crypto'` + `randomBytes(24).toString('hex')`).
+     O arquivo já usa `// @vitest-environment node`, então `node:crypto` está
+     disponível. O valor é irrelevante para os testes (os casos de "segredo
+     diferente" usam `SECRET + 'x'`/`'outro-segredo'` e o de "segredo vazio" usa
+     `''` literal, de baixa entropia). Nenhuma lógica de teste alterada; nenhuma
+     dependência nova. Com isso não há mais literal de alta entropia em nenhum
+     `*.test.ts` de `lib/auth/` (os únicos outros literais são `'segredo'`,
+     `'seg'`, `'outro-segredo'`, todos de baixa entropia).
+  2. **Defesa extra:** adicionado um segundo bloco `[[allowlists]]` ao
+     `.gitleaks.toml` com `fingerprints = [ "f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c:lib/auth/session.test.ts:generic-api-key:14" ]`,
+     suprimindo o achado por identidade estável (`<commitSHA>:<path>:<ruleID>:<startLine>`),
+     independente do valor redigido. O commit `f0d833c` segue no range do scan
+     porque empilhamos commits, sem reescrever histórico. O bloco antigo
+     (`paths`/`regexes`/`stopwords`) foi mantido como defesa redundante.
+  TOML validado localmente com `tomllib` (dois blocos `[[allowlists]]`, listas de
+  strings). gitleaks não está instalado na sandbox e o registro npm está bloqueado
+  (HTTP 403); validação autoritativa é o CI do PR #4.
+
 - **2026-12-31** — **Endurecimento da allowlist do gitleaks (PR #4, ainda
   vermelho no secret-scan).** Na branch `issue/planner-horas-trabalhadas`, o job
   "Varredura de segredos (gitleaks)" (8.24.3) continuava falhando mesmo com o

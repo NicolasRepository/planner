@@ -4,12 +4,13 @@
 # produção em busca de credenciais reais) e suprimir, de forma ESTREITA, um
 # falso-positivo conhecido em arquivos de TESTE de autenticação.
 #
-# Contexto do falso-positivo: `lib/auth/session.test.ts` define um segredo de
-# teste INOFENSIVO (`const SECRET = '...';`) só para assinar/validar o token HMAC
-# nos testes. Não é credencial real, mas tem entropia suficiente para a regra
-# `generic-api-key` sinalizar. A allowlist abaixo libera APENAS os arquivos
-# `*.test.ts` dentro de `lib/auth/`, mantendo o scanner ativo em todo o resto
-# (inclusive no código de produção de `lib/auth/`).
+# Contexto do falso-positivo: `lib/auth/session.test.ts` usava um segredo de
+# teste INOFENSIVO só para assinar/validar o token HMAC nos testes. A correção
+# principal foi na ORIGEM: esse segredo passou a ser gerado em runtime com a
+# crypto nativa do Node (`randomBytes(...).toString('hex')`), então não há mais
+# literal de alta entropia no fonte. As allowlists abaixo permanecem como defesa
+# extra (por caminho/valor e por fingerprint), mantendo o scanner ativo em todo o
+# resto do repositório (inclusive no código de produção de `lib/auth/`).
 
 # Estende a configuração padrão do gitleaks em vez de substituí-la: `useDefault`
 # carrega o conjunto completo de regras embutidas (gitleaks 8.24.x).
@@ -46,4 +47,17 @@ regexes = [
 ]
 stopwords = [
   "segredo-de-teste",
+]
+
+# Defesa extra por IDENTIDADE do achado (independe do valor redigido). O
+# `fingerprint` do gitleaks tem o formato `<commitSHA>:<path>:<ruleID>:<startLine>`
+# e identifica de forma estável o falso-positivo conhecido em
+# `lib/auth/session.test.ts`. Mesmo sob `--redact` (quando o gitleaks oculta o
+# valor e a allowlist por valor pode não casar), a supressão por fingerprint
+# continua valendo. O commit `f0d833c` permanece no range do scan porque estamos
+# empilhando commits, não reescrevendo o histórico.
+[[allowlists]]
+description = "Fingerprint do segredo de teste conhecido em lib/auth/session.test.ts"
+fingerprints = [
+  "f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c:lib/auth/session.test.ts:generic-api-key:14",
 ]
