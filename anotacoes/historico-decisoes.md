@@ -2,6 +2,62 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correções da revisão semântica do planner (5 pontos).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os achados do review
+  `2026-12-31-201739-review.md`. Quatro correções de código + 1 justificativa.
+  - **1. Intensidade do heatmap limitada à janela renderizada (antes normalizava sobre
+    TODOS os lançamentos).** Em `lib/planner/aggregate.ts` foi adicionado o helper puro
+    `maxHoursInRange(entries, dayKeys, opts?)`: o maior total diário considerando apenas
+    os dias da janela (aceita `Iterable<string>` ou `Set`), com filtro opcional por
+    categoria. O `Heatmap.tsx` passou a derivar o conjunto de dias visíveis das colunas
+    de `buildHeatmapWeeks` (ignorando posições de preenchimento `''`) e a calcular `max`
+    via `maxHoursInRange` sobre esse conjunto. Assim, um lançamento fora da janela (ex.:
+    um dia gigante no ano seguinte) não achata mais as cores das células visíveis.
+  - **2. "Resumo do período" agora bate com a janela do heatmap (antes somava tudo,
+    ilimitado no tempo, apesar do texto "do período").** Novo helper puro
+    `totalHoursInRange(entries, dayKeys, opts?)` em `aggregate.ts`. `Summary.tsx` recebe
+    uma prop obrigatória `dayKeys` (a mesma janela do heatmap) e soma total + detalhamento
+    só dentro dela; título ajustado para "Resumo do período" (coerente com o estado vazio
+    "Nenhuma hora registrada no período."). `PlannerApp.tsx` calcula a janela uma vez
+    (`buildHeatmapWeeks(endKey, weeks)` → `Set` de chaves de dia) e injeta no `Summary`,
+    garantindo que heatmap e resumo concordem sempre.
+  - **3. Eixos ARIA da grade do heatmap corrigidos (antes cada coluna-semana era um
+    `role="row"`, transpondo a leitura para a AT).** A grade foi transposta: agora são 7
+    `role="row"` (um por dia da semana, domingo..sábado), cada linha abre com um
+    `role="rowheader"` nomeado (`aria-label` com o nome completo do dia; rótulo visual
+    esparso Seg/Qua/Sex via `<span aria-hidden>`), seguido de uma `role="gridcell"` por
+    semana. A leitura por AT passou a seguir o layout visual. Rótulos de mês realinhados
+    com `pl-[calc(1.75rem+3px)]`.
+  - **4. Células de preenchimento saíram da semântica de grade (antes eram
+    `role="gridcell"` + `aria-hidden`, estrutura inconsistente).** As posições vazias
+    (fora do intervalo) agora são `<div aria-hidden>` SEM `role`, ficando fora da árvore
+    de acessibilidade; só os dias reais são `gridcell`.
+  - **5. Hook `.githooks/commit-msg` (identidade de commit): MANTIDO de propósito.** Não é
+    defeito a reverter: editar os placeholders para `NicolasRepository` /
+    `nicolasalmeidafaria@gmail.com` é passo de setup OBRIGATÓRIO pelo AGENTS.md (seções 3 e
+    8) e pela tarefa. Já está no seu próprio commit `chore` (`5b890d0`), separado das
+    features. Nenhuma mudança feita neste item.
+  - **Testes (co-locados, exercitam o novo comportamento; falham em regressão):**
+    - `lib/planner/aggregate.test.ts`: cobertura de `totalHoursInRange` (soma só na
+      janela, Set, filtro por categoria, janela vazia) e `maxHoursInRange` (inclui o teste
+      de que um dia de 100h FORA da janela não eleva o `max` da janela).
+    - `components/planner/Summary.test.tsx`: passa `dayKeys`; novo teste de que
+      lançamentos fora da janela não entram no total/detalhamento e estado vazio por janela.
+    - `components/planner/Heatmap.test.tsx`: ajustado para a nova estrutura (7 linhas =
+      dias da semana, `rowheader` nomeado Domingo/Sábado), teste de que preenchimento NÃO
+      é `gridcell`, e teste de que a intensidade escala pela janela visível (dia fora da
+      janela não achata a cor).
+  - **Racional de API:** os dois helpers de janela ficaram puros em `aggregate.ts` (com
+    teste unitário próprio) em vez de inline nos componentes, para manter a lógica
+    testável e reutilizável. `totalHours`/`hoursByDay` continuam exportados (ainda usados).
+  - **Não validado localmente (403):** registro npm indisponível nesta sandbox, então sem
+    `npm`/`vitest`/`typecheck`/`lint`/`build` locais (AGENTS.md §5). Validação por revisão
+    de código e código correto por construção; o CI (`.github/workflows/ci.yml`, Node 22) é
+    o gate autoritativo.
+  - **Pendências inalteradas:** edição/remoção de lançamentos individuais pela UI ainda não
+    exposta (`upsertEntry`/`removeEntry` existem); validação element-level do shape no
+    repositório (hoje só confere que `categories`/`entries` são arrays).
+
 - **2026-12-11** — **FEAT-003: fiação do app — container client-side do planner,
   página inicial e metadata do produto.** Encerrada na branch
   `issue/planner-horas-trabalhadas` (a partir de `develop`) a composição do planner,
