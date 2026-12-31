@@ -2,6 +2,55 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Fix do CI do PR #4: 3 defeitos de teste/config (sem tocar em
+  produção).** Na branch `issue/planner-horas-trabalhadas`, corrigidos os 3 pontos
+  que derrubavam o CI do PR #4. Nenhum era bug de produção; `lib/auth/password.ts`,
+  `lib/auth/session.ts` e `lib/planner/supabase-repository.ts` ficaram INTACTOS.
+  - **Problema 1 — gitleaks (falso-positivo em teste).** O job de secret-scan
+    falhava porque a regra `generic-api-key` sinalizava `const SECRET = '...'` em
+    `lib/auth/session.test.ts:14` (valor de teste inofensivo, só assina/valida o
+    token HMAC nos testes, com entropia alta). **Correção:** novo `.gitleaks.toml`
+    na raiz com `[extend] useDefault = true` (preserva TODAS as regras padrão do
+    gitleaks 8.24.x) + uma `[[allowlists]]` ESTREITA por `paths` casando apenas
+    `lib/auth/.*\.test\.ts$`. Assim o scanner continua ativo em produção (inclusive
+    no restante de `lib/auth/`) e só o falso-positivo em testes de auth é suprimido.
+    Preferida a allowlist à redução de entropia do literal; `session.test.ts` NÃO
+    foi alterado. Removido um `regexTarget = "path"` inicial por não ser alvo válido
+    do schema (regexTarget age sobre `regexes`, não sobre `paths`); `paths` já casa
+    contra o caminho do arquivo por si só. TOML validado localmente com `tomllib`.
+  - **Problema 2 — teste "hash adulterado" frágil (`lib/auth/password.test.ts`).**
+    O teste trocava só o último CARACTERE base64 da chave derivada; dependendo do
+    padding isso podia decodificar para os MESMOS bytes, deixando `expected`
+    inalterado e `verifyPassword` retornando `true` (teste falhava
+    `expected true to be false`). **Correção:** adulteração determinística ao nível
+    dos BYTES — decodifica `parts[3]` para `Buffer`, faz `derivado[0] ^= 0xff` e
+    re-encoda. A mudança de bytes é garantida e o tamanho do buffer é preservado (o
+    código deriva com `expected.length`, mantendo o caminho de `timingSafeEqual`).
+    Intenção do teste (hash armazenado adulterado é rejeitado) preservada;
+    comentários em pt-BR mantidos. Verificado fora do vitest com um script Node
+    isolado (replica hash/verify): 200 execuções com salt aleatório rejeitaram
+    sempre o hash adulterado e aceitaram sempre o original.
+  - **Problema 3 — asserção contra UUIDs aleatórios
+    (`lib/planner/supabase-repository.test.ts`).** O teste "sinaliza FALHA
+    (ok: false)" fazia `expect(result.state).toEqual(createDefaultState())`, mas
+    `createDefaultState()` gera UUIDs ALEATÓRIOS a cada chamada, então os `id` nunca
+    coincidiam e o `toEqual` sempre falhava. **Correção:** mantido
+    `expect(result.ok).toBe(false)` e a asserção passou a verificar a FORMA do
+    estado sem depender dos ids — `result.state.entries` é `[]`,
+    `result.state.categories` tem o mesmo `length` do padrão, e as categorias são
+    comparadas só por `name`/`color` (via `map((c) => ({ name, color }))` dos dois
+    lados). Preferido `map` para `{ name, color }` em vez de destruturar `{ id,
+    ...resto }` para não disparar `@typescript-eslint/no-unused-vars` do `next lint`
+    (o `eslint-config-next` não liga `ignoreRestSiblings`). Comentários pt-BR.
+  - **Escopo e dependências:** alterados APENAS `.gitleaks.toml` (novo),
+    `lib/auth/password.test.ts`, `lib/planner/supabase-repository.test.ts` e este
+    registro. NENHUM código de produção tocado, NENHUMA dependência nova,
+    `package.json`/lock inalterados.
+  - **Validação:** registro npm em 403 nesta sandbox (sem `node_modules`), então sem
+    `npm test`/`typecheck`/`lint`/`build` locais (AGENTS.md §5); o CI (Node 22) é o
+    gate autoritativo. TOML validado com `tomllib`; a lógica do Problema 2 validada
+    com script Node isolado usando só `node:crypto`.
+
 - **2026-12-31** — **Fix de revisão: cookie de sessão com `secure` condicional ao
   ambiente.** Na branch `issue/planner-horas-trabalhadas`, correção de achado
   não bloqueante do login único fixo. Antes, o cookie de sessão era emitido com

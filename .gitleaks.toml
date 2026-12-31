@@ -1,0 +1,28 @@
+# Configuração do gitleaks para este repositório.
+#
+# Objetivo: preservar TODAS as regras padrão do gitleaks (que varrem o código de
+# produção em busca de credenciais reais) e suprimir, de forma ESTREITA, um
+# falso-positivo conhecido em arquivos de TESTE de autenticação.
+#
+# Contexto do falso-positivo: `lib/auth/session.test.ts` define um segredo de
+# teste INOFENSIVO (`const SECRET = '...';`) só para assinar/validar o token HMAC
+# nos testes. Não é credencial real, mas tem entropia suficiente para a regra
+# `generic-api-key` sinalizar. A allowlist abaixo libera APENAS os arquivos
+# `*.test.ts` dentro de `lib/auth/`, mantendo o scanner ativo em todo o resto
+# (inclusive no código de produção de `lib/auth/`).
+
+# Estende a configuração padrão do gitleaks em vez de substituí-la: `useDefault`
+# carrega o conjunto completo de regras embutidas (gitleaks 8.24.x).
+[extend]
+useDefault = true
+
+# Allowlist global, restrita por caminho: só neutraliza achados em arquivos de
+# teste de auth. `paths` é uma lista de regexes casadas contra o CAMINHO do
+# arquivo pelo gitleaks; qualquer achado num arquivo cujo caminho case é
+# ignorado. Mantida o mais estreita possível (só `*.test.ts` de `lib/auth/`)
+# para não cegar o scanner no código de produção.
+[[allowlists]]
+description = "Segredos de teste inofensivos em testes de auth (lib/auth/*.test.ts)"
+paths = [
+  '''lib/auth/.*\.test\.ts$''',
+]

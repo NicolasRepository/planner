@@ -199,8 +199,17 @@ describe('SupabasePlannerRepository.load', () => {
     // Nunca lança para a UI, MAS marca ok=false para que o consumidor não
     // grave este estado por cima dos dados reais (evita perda de dados).
     expect(result.ok).toBe(false);
-    // O estado acompanha só para render seguro: é o padrão semeado.
-    expect(result.state).toEqual(createDefaultState());
+    // O estado acompanha só para render seguro: é o padrão semeado. Como
+    // createDefaultState() gera UUIDs ALEATÓRIOS para as categorias a cada
+    // chamada, comparamos a FORMA do estado em vez dos ids: sem lançamentos e
+    // as categorias padrão comparadas só por name/color (os ids nunca
+    // coincidiriam entre duas chamadas).
+    const padrao = createDefaultState();
+    const semId = (cats: typeof padrao.categories) =>
+      cats.map((c) => ({ name: c.name, color: c.color }));
+    expect(result.state.entries).toEqual([]);
+    expect(result.state.categories).toHaveLength(padrao.categories.length);
+    expect(semId(result.state.categories)).toEqual(semId(padrao.categories));
   });
 });
 

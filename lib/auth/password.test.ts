@@ -59,9 +59,15 @@ describe('hashPassword / verifyPassword', () => {
   it('retorna false quando o hash armazenado foi adulterado', () => {
     const hash = hashPassword('senha');
     const parts = hash.split('$');
-    // Inverte o último caractere da chave derivada.
-    const ult = parts[3].slice(-1) === 'A' ? 'B' : 'A';
-    parts[3] = parts[3].slice(0, -1) + ult;
+    // Adultera a chave derivada no nível dos BYTES (não da string base64):
+    // decodifica, inverte o primeiro byte (XOR 0xff) e re-encoda. Assim a
+    // mudança é GARANTIDA (trocar só o último char base64 poderia decodificar
+    // para os mesmos bytes por causa do padding) e o tamanho do buffer é
+    // preservado — o que mantém o caminho de timingSafeEqual, já que
+    // verifyPassword deriva a chave usando expected.length.
+    const derivado = Buffer.from(parts[3], 'base64');
+    derivado[0] ^= 0xff;
+    parts[3] = derivado.toString('base64');
     expect(verifyPassword('senha', parts.join('$'))).toBe(false);
   });
 });
