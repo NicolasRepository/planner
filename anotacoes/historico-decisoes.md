@@ -2,6 +2,42 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correção de SCHEMA do `.gitleaks.toml`: `[allowlist]`
+  SINGULAR com `commits` (PR #4).** Na branch `issue/planner-horas-trabalhadas`,
+  o job "Varredura de segredos (gitleaks)" (8.24.3) continuava acusando 1 leak
+  mesmo depois de várias tentativas de allowlist. **Causa-raiz (hipótese do
+  orquestrador, confirmada pela leitura do schema):** as tentativas anteriores
+  usavam blocos `[[allowlists]]` (PLURAL, array de tabelas), mas no nível raiz,
+  com `[extend] useDefault = true`, a allowlist que atua globalmente é o bloco
+  `[allowlist]` (SINGULAR, tabela única). Por isso os critérios `[[allowlists]]`
+  eram lidos ("using existing gitleaks config") mas não surtiam efeito.
+  - **Correção:** reescrito `.gitleaks.toml` com um ÚNICO bloco `[allowlist]`
+    singular, consolidando todos os critérios (o gitleaks suprime o achado quando
+    QUALQUER critério casa). Removidos os dois blocos `[[allowlists]]` plurais
+    (restam só menções a `[[allowlists]]` em COMENTÁRIOS, explicando o fix).
+    `[extend] useDefault = true` preservado (regras padrão intactas no resto do
+    repo).
+  - **Critérios no `[allowlist]`:**
+    1. `commits = ["f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c"]` — critério
+       CENTRAL. O scan roda por DIFF de commits (`--log-opts=--no-merges
+       --first-parent <range>`), e o literal foi adicionado no commit `f0d833c`;
+       ignorar o achado por ORIGEM dispensa casar o valor redigido sob `--redact`.
+    2. `paths = ['''lib/auth/.*\.test\.ts$''']` — mantém a supressão estreita.
+    3. `regexTarget = "line"` + `regexes = ['''segredo-de-teste[\w-]*''']` —
+       casa a LINHA inteira do achado (`line` é mais abrangente que `match` sob
+       `--redact`).
+    4. `stopwords = ["segredo-de-teste"]`.
+  - **Schema (gitleaks 8.24.x):** `[allowlist]` é TABELA única (não array);
+    `commits`/`paths`/`regexes`/`stopwords` são listas de strings; `regexTarget`
+    ∈ {"match","line","secret"}. `commits` é a grafia correta do campo de
+    allowlist por commit. TOML validado localmente com `tomllib` (um só
+    `[allowlist]`, sem chave `allowlists` plural, listas de strings).
+  - **Escopo:** alterados APENAS `.gitleaks.toml` e este registro. NÃO reescrito
+    histórico, NÃO tocado código de produção nem testes.
+  - **Validação:** gitleaks não está instalado na sandbox e o registro npm segue
+    em 403 (AGENTS.md §5); validação autoritativa é o CI do PR #4. O push e o
+    monitoramento do CI são do orquestrador.
+
 - **2026-12-31** — **Eliminação do literal de alta entropia na origem +
   fingerprint no gitleaks (PR #4, secret-scan ainda vermelho sob `--redact`).** Na
   branch `issue/planner-horas-trabalhadas`, a allowlist por valor

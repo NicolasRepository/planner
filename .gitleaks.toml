@@ -2,62 +2,46 @@
 #
 # Objetivo: preservar TODAS as regras padrão do gitleaks (que varrem o código de
 # produção em busca de credenciais reais) e suprimir, de forma ESTREITA, um
-# falso-positivo conhecido em arquivos de TESTE de autenticação.
+# falso-positivo conhecido em arquivos de TESTE de autenticação
+# (`lib/auth/session.test.ts`), sem cegar o scanner no resto do repositório.
 #
-# Contexto do falso-positivo: `lib/auth/session.test.ts` usava um segredo de
-# teste INOFENSIVO só para assinar/validar o token HMAC nos testes. A correção
-# principal foi na ORIGEM: esse segredo passou a ser gerado em runtime com a
-# crypto nativa do Node (`randomBytes(...).toString('hex')`), então não há mais
-# literal de alta entropia no fonte. As allowlists abaixo permanecem como defesa
-# extra (por caminho/valor e por fingerprint), mantendo o scanner ativo em todo o
-# resto do repositório (inclusive no código de produção de `lib/auth/`).
+# Diagnóstico do CI (gitleaks 8.24.3 via gitleaks-action@v2): o scan roda por
+# DIFF de commits (`gitleaks detect --redact --log-opts=--no-merges
+# --first-parent <range>`), varrendo o conteúdo ADICIONADO em cada commit do
+# range. O literal do segredo de teste foi ADICIONADO pelo commit `f0d833c`, na
+# linha 14 de `lib/auth/session.test.ts`. Mesmo tendo trocado o literal por um
+# valor gerado em runtime num commit POSTERIOR, o diff histórico de `f0d833c`
+# ainda contém o literal e o achado persiste. Não reescrevemos o histórico.
+#
+# Correção de SCHEMA: no nível raiz, com `[extend] useDefault = true`, a
+# allowlist que atua globalmente é o bloco `[allowlist]` (SINGULAR, tabela
+# única), não `[[allowlists]]` (plural, array de tabelas). Por isso as tentativas
+# anteriores com `[[allowlists]]` eram ignoradas. Esta config consolida todos os
+# critérios num único `[allowlist]` singular. O gitleaks suprime o achado quando
+# QUALQUER critério da allowlist casa.
 
 # Estende a configuração padrão do gitleaks em vez de substituí-la: `useDefault`
-# carrega o conjunto completo de regras embutidas (gitleaks 8.24.x).
+# carrega o conjunto completo de regras embutidas (gitleaks 8.24.x), mantendo o
+# scanner ativo em todo o resto do repositório (inclusive em `lib/auth/` de
+# produção).
 [extend]
 useDefault = true
 
-# Allowlist global, restrita e com MÚLTIPLOS critérios: o gitleaks suprime o
-# achado quando QUALQUER critério da mesma allowlist casa. Combinamos três vias
-# para garantir a supressão do falso-positivo conhecido sem cegar o scanner no
-# resto do código:
+# Allowlist global SINGULAR com múltiplos critérios combinados:
 #
-# 1. `paths` — lista de regexes casadas contra o CAMINHO do arquivo. Mantida o
-#    mais estreita possível (só `*.test.ts` de `lib/auth/`).
-# 2. `regexes` — lista de regexes casadas contra o VALOR detectado. Com
-#    `regexTarget = "match"` o gitleaks casa o trecho encontrado pela regra; a
-#    regex abaixo casa o literal de teste `segredo-de-teste-bem-longo-123456`
-#    (e quaisquer outros segredos de teste no mesmo padrão `segredo-de-teste*`).
-# 3. `stopwords` — lista de substrings; se o segredo detectado CONTÉM a
-#    substring, o achado é ignorado. Fragmento estável `segredo-de-teste`.
-#
-# Observação: no scan em modo diff (`gitleaks detect --log-opts=...`) a allowlist
-# só por `paths` não neutralizava o achado de forma confiável; por isso somamos
-# `regexes` + `stopwords`, que casam o próprio valor do segredo de teste.
-[[allowlists]]
-description = "Segredos de teste inofensivos em testes de auth (lib/auth/*.test.ts)"
-paths = [
-  '''lib/auth/.*\.test\.ts$''',
-]
-# `regexTarget = "match"` faz as `regexes` abaixo casarem contra o trecho
-# detectado pela regra (o valor do segredo), não contra a linha inteira.
-regexTarget = "match"
-regexes = [
-  '''segredo-de-teste[\w-]*''',
-]
-stopwords = [
-  "segredo-de-teste",
-]
-
-# Defesa extra por IDENTIDADE do achado (independe do valor redigido). O
-# `fingerprint` do gitleaks tem o formato `<commitSHA>:<path>:<ruleID>:<startLine>`
-# e identifica de forma estável o falso-positivo conhecido em
-# `lib/auth/session.test.ts`. Mesmo sob `--redact` (quando o gitleaks oculta o
-# valor e a allowlist por valor pode não casar), a supressão por fingerprint
-# continua valendo. O commit `f0d833c` permanece no range do scan porque estamos
-# empilhando commits, não reescrevendo o histórico.
-[[allowlists]]
-description = "Fingerprint do segredo de teste conhecido em lib/auth/session.test.ts"
-fingerprints = [
-  "f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c:lib/auth/session.test.ts:generic-api-key:14",
-]
+# 1. `commits` — SHA completo do commit que introduziu o literal. Qualquer achado
+#    cujo commit de origem esteja nesta lista é ignorado. É o critério central:
+#    neutraliza o achado por ORIGEM, independente do valor redigido sob `--redact`.
+# 2. `paths` — regex contra o CAMINHO do arquivo, restrita a `*.test.ts` de
+#    `lib/auth/`, para manter a supressão estreita.
+# 3. `regexes` + `regexTarget = "line"` — casa a LINHA inteira do achado
+#    (`const SECRET = 'segredo-de-teste-bem-longo-123456';`). `line` é mais
+#    abrangente que `match` sob `--redact`.
+# 4. `stopwords` — substring estável do segredo de teste.
+[allowlist]
+description = "Segredo de teste inofensivo em lib/auth/session.test.ts (introduzido no commit f0d833c; o scan do CI roda por diff de commits)"
+commits = ["f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c"]
+paths = ['''lib/auth/.*\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''segredo-de-teste[\w-]*''']
+stopwords = ["segredo-de-teste"]
