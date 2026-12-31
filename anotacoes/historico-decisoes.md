@@ -2,6 +2,226 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correção de 3 asserções ambíguas em testes do planner (sem tocar em produção).**
+  Na branch `issue/planner-horas-trabalhadas`, o `vitest` acusava 3 falhas por
+  `getByText` encontrando múltiplos elementos. A causa eram as próprias asserções, não a
+  aplicação; só os arquivos de teste foram alterados.
+  - **`components/planner/Summary.test.tsx`:** quando o total do período é igual ao valor
+    da única categoria, o texto (ex.: `2h`) aparece tanto no total geral
+    (`<p class="text-2xl font-semibold">`) quanto na linha de detalhamento
+    (`<span class="font-medium">`). Adicionado o helper `getTotalGeral()` (mesmo padrão do
+    `PlannerApp.test.tsx`: localiza o rótulo "Total de horas" e lê o `nextElementSibling`)
+    e trocado `getByText('2h')` por `expect(getTotalGeral()).toBe('2h')` nos testes
+    "respeita o filtro por categoria" e "soma apenas os lançamentos dentro da janela
+    informada". Intenção de cada teste preservada.
+  - **`components/planner/PlannerApp.test.tsx`:** "Leitura técnica" aparece em 3 lugares
+    (lista do gerenciador, `<option>` do seletor "Categoria" e `<option>` do filtro
+    "Atividade"). A asserção de que a categoria foi criada passou a usar
+    `getByRole('button', { name: 'Excluir Leitura técnica' })`, exclusivo da linha da
+    lista do gerenciador, desambiguando sem mascarar nada.
+  - **Validação:** local NÃO rodável (registro npm 403, sem `node_modules`, conforme
+    AGENTS.md seção 5). Correção por revisão; CI é o gate autoritativo.
+  - **Pendência registrada (fora de escopo desta correção):** foi pedido "integração do
+    banco Vercel + Supabase". O projeto é, por decisão de arquitetura (ver task.json e
+    context.json), client-side com persistência em localStorage atrás da interface
+    `PlannerRepository`, justamente para permitir trocar por um backend depois. Integrar
+    Supabase é uma feature nova (schema, RLS, variáveis de ambiente no painel — itens
+    "fora de escopo"/manuais pelo AGENTS.md seção 4) e NÃO foi feita aqui; deve ser
+    planejada como lote próprio.
+
+- **2026-12-31** — **Correções da revisão semântica do planner (5 pontos).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os achados do review
+  `2026-12-31-201739-review.md`. Quatro correções de código + 1 justificativa.
+  - **1. Intensidade do heatmap limitada à janela renderizada (antes normalizava sobre
+    TODOS os lançamentos).** Em `lib/planner/aggregate.ts` foi adicionado o helper puro
+    `maxHoursInRange(entries, dayKeys, opts?)`: o maior total diário considerando apenas
+    os dias da janela (aceita `Iterable<string>` ou `Set`), com filtro opcional por
+    categoria. O `Heatmap.tsx` passou a derivar o conjunto de dias visíveis das colunas
+    de `buildHeatmapWeeks` (ignorando posições de preenchimento `''`) e a calcular `max`
+    via `maxHoursInRange` sobre esse conjunto. Assim, um lançamento fora da janela (ex.:
+    um dia gigante no ano seguinte) não achata mais as cores das células visíveis.
+  - **2. "Resumo do período" agora bate com a janela do heatmap (antes somava tudo,
+    ilimitado no tempo, apesar do texto "do período").** Novo helper puro
+    `totalHoursInRange(entries, dayKeys, opts?)` em `aggregate.ts`. `Summary.tsx` recebe
+    uma prop obrigatória `dayKeys` (a mesma janela do heatmap) e soma total + detalhamento
+    só dentro dela; título ajustado para "Resumo do período" (coerente com o estado vazio
+    "Nenhuma hora registrada no período."). `PlannerApp.tsx` calcula a janela uma vez
+    (`buildHeatmapWeeks(endKey, weeks)` → `Set` de chaves de dia) e injeta no `Summary`,
+    garantindo que heatmap e resumo concordem sempre.
+  - **3. Eixos ARIA da grade do heatmap corrigidos (antes cada coluna-semana era um
+    `role="row"`, transpondo a leitura para a AT).** A grade foi transposta: agora são 7
+    `role="row"` (um por dia da semana, domingo..sábado), cada linha abre com um
+    `role="rowheader"` nomeado (`aria-label` com o nome completo do dia; rótulo visual
+    esparso Seg/Qua/Sex via `<span aria-hidden>`), seguido de uma `role="gridcell"` por
+    semana. A leitura por AT passou a seguir o layout visual. Rótulos de mês realinhados
+    com `pl-[calc(1.75rem+3px)]`.
+  - **4. Células de preenchimento saíram da semântica de grade (antes eram
+    `role="gridcell"` + `aria-hidden`, estrutura inconsistente).** As posições vazias
+    (fora do intervalo) agora são `<div aria-hidden>` SEM `role`, ficando fora da árvore
+    de acessibilidade; só os dias reais são `gridcell`.
+  - **5. Hook `.githooks/commit-msg` (identidade de commit): MANTIDO de propósito.** Não é
+    defeito a reverter: editar os placeholders para `NicolasRepository` /
+    `nicolasalmeidafaria@gmail.com` é passo de setup OBRIGATÓRIO pelo AGENTS.md (seções 3 e
+    8) e pela tarefa. Já está no seu próprio commit `chore` (`5b890d0`), separado das
+    features. Nenhuma mudança feita neste item.
+  - **Testes (co-locados, exercitam o novo comportamento; falham em regressão):**
+    - `lib/planner/aggregate.test.ts`: cobertura de `totalHoursInRange` (soma só na
+      janela, Set, filtro por categoria, janela vazia) e `maxHoursInRange` (inclui o teste
+      de que um dia de 100h FORA da janela não eleva o `max` da janela).
+    - `components/planner/Summary.test.tsx`: passa `dayKeys`; novo teste de que
+      lançamentos fora da janela não entram no total/detalhamento e estado vazio por janela.
+    - `components/planner/Heatmap.test.tsx`: ajustado para a nova estrutura (7 linhas =
+      dias da semana, `rowheader` nomeado Domingo/Sábado), teste de que preenchimento NÃO
+      é `gridcell`, e teste de que a intensidade escala pela janela visível (dia fora da
+      janela não achata a cor).
+  - **Racional de API:** os dois helpers de janela ficaram puros em `aggregate.ts` (com
+    teste unitário próprio) em vez de inline nos componentes, para manter a lógica
+    testável e reutilizável. `totalHours`/`hoursByDay` continuam exportados (ainda usados).
+  - **Não validado localmente (403):** registro npm indisponível nesta sandbox, então sem
+    `npm`/`vitest`/`typecheck`/`lint`/`build` locais (AGENTS.md §5). Validação por revisão
+    de código e código correto por construção; o CI (`.github/workflows/ci.yml`, Node 22) é
+    o gate autoritativo.
+  - **Pendências inalteradas:** edição/remoção de lançamentos individuais pela UI ainda não
+    exposta (`upsertEntry`/`removeEntry` existem); validação element-level do shape no
+    repositório (hoje só confere que `categories`/`entries` são arrays).
+
+- **2026-12-11** — **FEAT-003: fiação do app — container client-side do planner,
+  página inicial e metadata do produto.** Encerrada na branch
+  `issue/planner-horas-trabalhadas` (a partir de `develop`) a composição do planner,
+  conectando a camada de domínio (FEAT-001) aos componentes de UI (FEAT-002).
+  - **`components/planner/PlannerApp.tsx` ('use client'):** container único que mantém
+    `{ categories, entries }` (via `PlannerState`) e `filterCategoryId` em estado React.
+    Carrega do repositório **somente após montar** (`useEffect` + flag `mounted`) para
+    evitar divergência de hidratação SSR/cliente; enquanto não monta, renderiza um
+    **esqueleto** com `aria-busy`/texto `sr-only` (ver `docs/prevencao-de-erros.md`).
+    Persiste a cada mudança de estado com um segundo `useEffect` (só depois de montado,
+    para não sobrescrever o storage com o estado padrão). Fia os callbacks aos helpers
+    imutáveis de `repository.ts`: `addCategory`/`renameCategory`/`removeCategory`
+    (remoção em CASCATA dos lançamentos) e `upsertEntry`. O `filterCategoryId` flui para
+    `Heatmap` e `Summary`, que o repassam às funções de agregação; se a categoria
+    filtrada é removida, o filtro volta a "Todas". Heatmap de 53 semanas terminando hoje
+    (`toDayKey(new Date())`).
+  - **Injeção de repositório:** `PlannerApp` aceita `repository?: PlannerRepository`
+    (padrão `LocalStoragePlannerRepository`). Mantém a UI falando só com a interface e
+    permite testes determinísticos. **`test/helpers.tsx` não mudou** (sem Context/provider
+    novo — o estado vive no próprio container).
+  - **`app/page.tsx`:** deixa de ser placeholder; Server Component fino com um único
+    `<h1>` pt-BR ("Planner de horas") + descrição curta, layout mobile-first
+    (`max-w-5xl`, padding responsivo) renderizando `<PlannerApp />`.
+  - **`app/layout.tsx`:** metadata do produto em pt-BR (title default "Planner de horas"
+    + template "%s · Planner de horas", description sobre registrar horas trabalhadas);
+    `lang="pt-BR"` mantido. Removido o placeholder "Web Template".
+  - **Teste de integração `components/planner/PlannerApp.test.tsx`:** com `localStorage`
+    limpo em `beforeEach`, exercita o caminho REAL de wiring + agregação — adicionar
+    categoria + registrar horas aumenta o total do Resumo e deixa a célula do heatmap de
+    hoje com `data-level > 0`; aplicar o filtro de atividade restringe o total à
+    categoria. Nada de valores estáticos: tudo derivado dos lançamentos, então o teste
+    quebra se a agregação/fiação for revertida.
+  - **Decisões e racional:**
+    - **Persistência em `localStorage` por trás da interface `PlannerRepository`:** não há
+      backend/serviços disponíveis ou permitidos neste ambiente e o usuário não pode
+      fornecer credenciais; a interface deixa um backend real substituir o storage depois
+      sem tocar na UI.
+    - **Guarda de montagem (skeleton):** evita _hydration mismatch_ (o HTML do servidor não
+      conhece o `localStorage`) e dá percepção de carregamento.
+    - **Estado no container, sem provider novo:** o escopo é uma página única; um Context
+      seria abstração desnecessária (YAGNI). Se surgirem múltiplos consumidores, extrair
+      para um `PlannerProvider` e registrá-lo em `renderWithProviders`.
+  - **Sem novas dependências npm** (React 18, Tailwind, lucide-react já presentes);
+    `package.json` inalterado, logo **não é preciso regenerar `package-lock.json`**.
+  - **Validação:** por revisão de código + CI (registro npm retorna 403 no sandbox, então
+    sem `install`/`test`/`build`/`typecheck`/`lint` locais, conforme AGENTS.md §5). O CI
+    (`.github/workflows/ci.yml`, Node 22) é a porta autoritativa.
+  - **Pendências:** troca futura por backend real (implementar outro `PlannerRepository`);
+    edição/remoção de lançamentos individuais pela UI ainda não exposta (helpers
+    `upsertEntry`/`removeEntry` já existem); métricas de performance (Lighthouse/CWV) só
+    mensuráveis em CI/preview.
+
+- **2026-12-10** — **FEAT-002: componentes de UI do planner em `components/planner/`
+  + primitivos shadcn em `components/ui/` + `lib/planner/palette.ts`.** Criados na branch
+  `issue/planner-horas-trabalhadas` os componentes apresentacionais/interativos sobre a
+  camada de domínio da FEAT-001, com testes Vitest co-locados em pt-BR.
+  - **Primitivos novos (`components/ui/`, padrão do `button.tsx`):** `input.tsx`,
+    `label.tsx` (cva + `labelVariants`), `select.tsx` (`<select>` nativo estilizado — NÃO
+    usa `@radix-ui/react-select`, que não está instalado), `card.tsx` (Card/CardHeader/
+    CardTitle/CardDescription/CardContent/CardFooter). Cada um com `*.test.tsx`.
+  - **`lib/planner/palette.ts`:** mapeia `PaletteColor` -> classe de swatch
+    (`bg-<cor>-500`) e uma escala de 5 níveis de intensidade (0..4) por cor para o
+    heatmap, mais uma escala neutra (emerald) para a visão sem filtro. `swatchClass` e
+    `intensityClass(color|null, level)`. Classes são literais estáticas (detectáveis pelo
+    scanner do Tailwind); nível 0 = `bg-muted`.
+  - **`components/planner/`:** `Heatmap.tsx` (apresentacional, grade estilo GitHub via
+    `buildHeatmapWeeks`/`hoursByDay`/`intensityLevel`; `title`+`aria-label` por dia com
+    data pt-BR, horas e detalhamento por categoria via `hoursByCategoryForDay` quando sem
+    filtro; rótulos de mês no topo e Seg/Qua/Sex à esquerda; container com overflow-x para
+    não travar scroll no mobile), `CategoryManager.tsx` ('use client'; adicionar com cor,
+    renomear inline, excluir com passo de CONFIRMAÇÃO — exclusão também apaga lançamentos;
+    validação de nome vazio com `role="alert"`), `EntryForm.tsx` ('use client'; data
+    type='date' default hoje via `toDayKey`, categoria `<select>`, horas number step=0.25
+    min=0 inputMode='decimal', nota opcional; valida horas>0 e categoria; protege contra
+    duplo clique via `submitting`; `role="status"` de sucesso), `ActivityFilter.tsx`
+    ('use client'; `<select>` "Todas" => null ou id da categoria), `Summary.tsx`
+    (apresentacional; total via `totalHours` + detalhamento por categoria com swatch,
+    respeitando o filtro). Cada um com `*.test.tsx` (@testing-library/react + user-event,
+    `renderWithProviders`).
+  - **Decisões e racional:**
+    - **Componentes puros de dados + callbacks:** nenhum toca repositório/localStorage; a
+      fiação com persistência fica para a FEAT-003. Interativos marcados `'use client'`;
+      `Heatmap` e `Summary` são apresentacionais (sem `'use client'`).
+    - **`<select>` nativo** em vez de `@radix-ui/react-select` (não instalado) — mantém
+      acessibilidade sem nova dependência.
+    - **Interfaces vazias viraram `type`** em `input.tsx`/`select.tsx` para não acionar
+      `no-empty-interface` do `next lint`.
+    - **Datas:** formatação de dia no tooltip derivada da própria chave `YYYY-MM-DD`
+      (split), sem reconverter via `Date`/UTC; horas formatadas com `toLocaleString('pt-BR')`.
+  - **Sem novas dependências** (só a stack atual: `@radix-ui/react-slot`, `cva`, `clsx`,
+    `tailwind-merge`, `lucide-react`) e **sem edição do `package-lock.json`**. `globals.css`
+    e `tailwind.config.ts` não precisaram mudar (paleta usa classes de cor padrão do
+    Tailwind).
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, AGENTS.md seção 5). Validação por revisão e
+    código correto por construção; o CI (`.github/workflows/ci.yml`) é o gate autoritativo.
+
+- **2026-12-10** — **FEAT-001: camada de domínio + persistência do planner em
+  `lib/planner/` (sem UI).** Criados na branch `issue/planner-horas-trabalhadas` os
+  módulos puros e a persistência client-side, com testes Vitest co-locados em pt-BR.
+  - **Arquivos novos:** `lib/planner/types.ts` (`Category`, `TimeEntry`, `PlannerState`,
+    `COLOR_KEYS`, `PaletteColor`), `lib/planner/id.ts` (`newId` via
+    `crypto.randomUUID()` com fallback `Math.random`), `lib/planner/date.ts`
+    (`toDayKey`/`parseDayKey`/`addDays`/`startOfWeekSunday`/`eachDayInRange`/
+    `buildHeatmapWeeks`), `lib/planner/aggregate.ts` (`hoursByDay`/`totalHours`/
+    `hoursByCategoryForDay`/`intensityLevel`), `lib/planner/repository.ts`
+    (`PlannerRepository`, `LocalStoragePlannerRepository` na chave `planner:v1`,
+    `createDefaultState`, e helpers imutáveis `addCategory`/`renameCategory`/
+    `removeCategory`/`upsertEntry`/`removeEntry`). Testes:
+    `date.test.ts`, `aggregate.test.ts`, `repository.test.ts`.
+  - **Decisões e racional:**
+    - **Datas seguras quanto a fuso:** chaves de dia derivam das partes LOCAIS da `Date`
+      (`getFullYear/Month/Date`), nunca de `toISOString()`, para evitar erro de ±1 dia
+      perto da meia-noite. Teste cobre `new Date(2024,0,1) -> '2024-01-01'`.
+    - **Heatmap estilo GitHub:** `buildHeatmapWeeks` devolve colunas-semana (cada uma com
+      7 posições domingo..sábado), da mais antiga para a mais recente; dias após o
+      `endKey` na semana atual são preenchidos com `''`.
+    - **`intensityLevel`:** 0 quando `hours<=0`; guarda `max<=0 -> 0` (sem divisão por
+      zero); quartis de `max` para 1..4, saturando em 4.
+    - **Repositório nunca lança:** fora do navegador (SSR) ou com `localStorage`
+      inacessível devolve `createDefaultState()`; `JSON.parse` em try/catch e validação de
+      shape antes de confiar no conteúdo. `createDefaultState` semeia "Estudos" (blue) e
+      "Projeto pessoal" (green).
+    - **Helpers imutáveis:** nenhum muta o estado recebido; `removeCategory` apaga em
+      cascata os lançamentos da categoria (coberto por teste); `upsertEntry` substitui por
+      id quando existe, senão adiciona (gera id quando ausente).
+    - **Polyfill de `localStorage`:** adicionado a `test/setup.ts` guardado por
+      `if (!window.localStorage)`, seguindo o estilo dos demais polyfills (matchMedia,
+      ResizeObserver etc.). O jsdom normalmente já provê `localStorage`; o polyfill é
+      salvaguarda e não sobrescreve o nativo.
+  - **Sem novas dependências** (só a stack atual) e **sem edição do `package-lock.json`**.
+    Alias `@/lib/planner/...` usado de forma consistente com o tsconfig/vitest.
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, conforme AGENTS.md seção 5). Validação por
+    revisão de código e código correto por construção; o CI (`.github/workflows/ci.yml`) é
+    o gate autoritativo.
+
 - **2026-12-10** — **Removido o override de `postcss` por causa de `EOVERRIDE`; `postcss`
   segue corrigido via dependência direta.** A regeneração do lock
   (`gerar-package-lock.yml`) e o CI abortaram em `npm install --package-lock-only` com
