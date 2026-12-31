@@ -10,7 +10,9 @@ const categories: Category[] = [
 ];
 
 describe('Heatmap', () => {
-  it('renderiza 7 células por coluna-semana para N semanas', () => {
+  it('renderiza um gridcell por dia dentro do intervalo (sem contar preenchimento)', () => {
+    // endKey 2024-01-06 é um sábado, então as 4 semanas ficam cheias: 28 dias
+    // reais, nenhum preenchimento. Células de preenchimento não têm role.
     renderWithProviders(
       <Heatmap
         entries={[]}
@@ -19,7 +21,6 @@ describe('Heatmap', () => {
         weeks={4}
       />
     );
-    // 4 colunas * 7 linhas = 28 células (incluindo vazias com role gridcell).
     const cells = screen.getAllByRole('gridcell');
     expect(cells).toHaveLength(28);
   });
@@ -63,13 +64,54 @@ describe('Heatmap', () => {
     expect(label).toContain('Projeto');
   });
 
-  it('expõe a grade com rótulo acessível', () => {
+  it('expõe a grade com uma linha por dia da semana (7 linhas)', () => {
     renderWithProviders(
       <Heatmap entries={[]} categories={categories} endKey="2024-01-06" weeks={2} />
     );
     const grid = screen.getByRole('grid', {
       name: 'Mapa de horas trabalhadas por dia',
     });
-    expect(within(grid).getAllByRole('row')).toHaveLength(2);
+    // Cada linha é um dia da semana (domingo..sábado), independente do nº de semanas.
+    const rows = within(grid).getAllByRole('row');
+    expect(rows).toHaveLength(7);
+    // Cada linha abre com um cabeçalho de dia da semana nomeado para a AT.
+    expect(within(rows[0]).getByRole('rowheader')).toHaveAccessibleName(
+      'Domingo'
+    );
+    expect(within(rows[6]).getByRole('rowheader')).toHaveAccessibleName(
+      'Sábado'
+    );
+  });
+
+  it('não marca células de preenchimento como gridcell', () => {
+    // endKey numa quarta-feira: a última coluna tem dias após a quarta (qui..sáb)
+    // como preenchimento. Esses não podem ser gridcells.
+    renderWithProviders(
+      <Heatmap entries={[]} categories={categories} endKey="2024-01-03" weeks={2} />
+    );
+    // 2 semanas = 14 posições; 3 de preenchimento (qui/sex/sáb da semana atual)
+    // => 11 dias reais.
+    expect(screen.getAllByRole('gridcell')).toHaveLength(11);
+  });
+
+  it('escala a intensidade pela janela visível, ignorando dias fora dela', () => {
+    // Um dia dentro da janela com 2h e um dia MUITO fora da janela com 100h.
+    // O dia de 100h não pode achatar a cor do dia visível: com o max limitado à
+    // janela (2h), o dia de 2h satura em level 4.
+    const entries: TimeEntry[] = [
+      { id: 'e1', categoryId: 'c1', date: '2024-01-03', hours: 2 },
+      { id: 'e2', categoryId: 'c1', date: '2030-01-01', hours: 100 },
+    ];
+    renderWithProviders(
+      <Heatmap
+        entries={entries}
+        categories={categories}
+        endKey="2024-01-06"
+        weeks={4}
+      />
+    );
+    const cell = document.querySelector('[data-day="2024-01-03"]');
+    expect(cell).not.toBeNull();
+    expect(cell).toHaveAttribute('data-level', '4');
   });
 });

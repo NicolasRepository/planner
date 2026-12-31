@@ -4,6 +4,7 @@ import {
   hoursByCategoryForDay,
   hoursByDay,
   intensityLevel,
+  maxHoursInRange,
 } from '@/lib/planner/aggregate';
 import { buildHeatmapWeeks, parseDayKey, toDayKey } from '@/lib/planner/date';
 import { intensityClass } from '@/lib/planner/palette';
@@ -38,8 +39,18 @@ const MESES_PT = [
   'Dez',
 ];
 
-// Rótulos dos dias da semana (domingo..sábado); mostramos Seg/Qua/Sex.
+// Rótulos dos dias da semana (domingo..sábado); visualmente mostramos só
+// Seg/Qua/Sex, mas o nome completo vai no cabeçalho de linha para a AT.
 const WEEKDAY_LABELS = ['', 'Seg', '', 'Qua', '', 'Sex', ''];
+const WEEKDAY_NAMES = [
+  'Domingo',
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+];
 
 /** Formata horas para exibição em pt-BR (até 2 casas, sem zeros à toa). */
 function formatHoras(hours: number): string {
@@ -77,10 +88,28 @@ export function Heatmap({
     [entries, categoryId]
   );
 
-  const max = React.useMemo(() => {
-    const values = Object.values(byDay);
-    return values.length ? Math.max(...values) : 0;
-  }, [byDay]);
+  // Chaves de dia efetivamente renderizadas (ignora as posições de preenchimento '').
+  const visibleDayKeys = React.useMemo(() => {
+    const keys = new Set<string>();
+    for (const column of columns) {
+      for (const dayKey of column) {
+        if (dayKey !== '') keys.add(dayKey);
+      }
+    }
+    return keys;
+  }, [columns]);
+
+  // Referência da escala de intensidade: o maior total diário DENTRO da janela
+  // renderizada. Assim, lançamentos fora da janela não achatam as cores visíveis.
+  const max = React.useMemo(
+    () =>
+      maxHoursInRange(
+        entries,
+        visibleDayKeys,
+        categoryId ? { categoryId } : undefined
+      ),
+    [entries, visibleDayKeys, categoryId]
+  );
 
   const color: PaletteColor | null = React.useMemo(() => {
     if (!categoryId) return null;
@@ -137,73 +166,72 @@ export function Heatmap({
 
   return (
     <div className="w-full overflow-x-auto">
-      <div className="inline-flex gap-2">
-        {/* Rótulos de dia da semana à esquerda. */}
-        <div
-          aria-hidden="true"
-          className="mt-[1.125rem] flex flex-col gap-[3px] pr-1 text-[10px] text-muted-foreground"
-        >
-          {WEEKDAY_LABELS.map((label, i) => (
-            <div key={i} className="flex h-[12px] items-center leading-none">
+      <div>
+        {/* Rótulos de mês no topo (alinhados às colunas-semana, após o
+            espaço reservado aos rótulos de dia da semana). */}
+        <div className="mb-1 flex gap-[3px] pl-[calc(1.75rem+3px)]">
+          {monthLabels.map((label, i) => (
+            <div
+              key={i}
+              aria-hidden="true"
+              className="w-[12px] text-[10px] text-muted-foreground"
+            >
               {label}
             </div>
           ))}
         </div>
 
-        <div>
-          {/* Rótulos de mês no topo. */}
-          <div className="mb-1 flex gap-[3px]">
-            {monthLabels.map((label, i) => (
+        {/* Grade: cada linha é um dia da semana (domingo..sábado) e cada
+            coluna dentro da linha é uma semana. A estrutura ARIA segue o
+            layout visual: role=row por dia da semana, role=rowheader com o
+            nome do dia e role=gridcell por semana. */}
+        <div
+          role="grid"
+          aria-label="Mapa de horas trabalhadas por dia"
+          className="flex flex-col gap-[3px]"
+        >
+          {WEEKDAY_NAMES.map((weekdayName, rowIndex) => (
+            <div key={rowIndex} role="row" className="flex items-center gap-[3px]">
               <div
-                key={i}
-                aria-hidden="true"
-                className="w-[12px] text-[10px] text-muted-foreground"
+                role="rowheader"
+                aria-label={weekdayName}
+                className="flex h-[12px] w-[1.75rem] items-center pr-1 text-[10px] leading-none text-muted-foreground"
               >
-                {label}
+                <span aria-hidden="true">{WEEKDAY_LABELS[rowIndex]}</span>
               </div>
-            ))}
-          </div>
-
-          {/* Grade: colunas-semana. */}
-          <div
-            role="grid"
-            aria-label="Mapa de horas trabalhadas por dia"
-            className="flex gap-[3px]"
-          >
-            {columns.map((column, colIndex) => (
-              <div key={colIndex} role="row" className="flex flex-col gap-[3px]">
-                {column.map((dayKey, rowIndex) => {
-                  if (dayKey === '') {
-                    return (
-                      <div
-                        key={rowIndex}
-                        role="gridcell"
-                        aria-hidden="true"
-                        className="h-[12px] w-[12px] rounded-[2px]"
-                      />
-                    );
-                  }
-                  const hours = byDay[dayKey] ?? 0;
-                  const level = intensityLevel(hours, max);
-                  const label = tooltipFor(dayKey);
+              {columns.map((column, colIndex) => {
+                const dayKey = column[rowIndex];
+                if (dayKey === '') {
+                  // Célula de preenchimento (fora do intervalo): fica fora da
+                  // semântica de grade (sem role=gridcell) e escondida da AT.
                   return (
                     <div
-                      key={rowIndex}
-                      role="gridcell"
-                      data-level={level}
-                      data-day={dayKey}
-                      title={label}
-                      aria-label={label}
-                      className={cn(
-                        'h-[12px] w-[12px] rounded-[2px] ring-1 ring-inset ring-black/5 dark:ring-white/5',
-                        intensityClass(color, level)
-                      )}
+                      key={colIndex}
+                      aria-hidden="true"
+                      className="h-[12px] w-[12px] rounded-[2px]"
                     />
                   );
-                })}
-              </div>
-            ))}
-          </div>
+                }
+                const hours = byDay[dayKey] ?? 0;
+                const level = intensityLevel(hours, max);
+                const label = tooltipFor(dayKey);
+                return (
+                  <div
+                    key={colIndex}
+                    role="gridcell"
+                    data-level={level}
+                    data-day={dayKey}
+                    title={label}
+                    aria-label={label}
+                    className={cn(
+                      'h-[12px] w-[12px] rounded-[2px] ring-1 ring-inset ring-black/5 dark:ring-white/5',
+                      intensityClass(color, level)
+                    )}
+                  />
+                );
+              })}
+            </div>
+          ))}
         </div>
       </div>
     </div>
