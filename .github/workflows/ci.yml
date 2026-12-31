@@ -1,0 +1,135 @@
+name: CI
+
+# Roda a validação a cada push nas branches de trabalho e em todo pull request.
+# O objetivo é garantir que os testes (Vitest) e o build do Next passem antes do merge.
+# `workflow_dispatch` permite re-executar o CI manualmente pela aba Actions, sem
+# precisar de um novo push — útil num template (ex.: re-rodar o gate após regenerar
+# o lock sem alterar código).
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'issue/**'
+  pull_request:
+  workflow_dispatch:
+
+# Cancela execuções antigas da mesma ref quando um novo push chega.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validacao:
+    name: Typecheck, lint, testes e build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      # Detecta se o package-lock.json já está versionado. DEPENDÊNCIA DE ORDEM
+      # (ver anotacoes/dividas-tecnicas.md): o lock só passa a existir DEPOIS que o
+      # workflow `gerar-package-lock.yml` for disparado e commitar o arquivo na
+      # branch. Enquanto o lock NÃO existir, `npm ci` recusaria rodar e o
+      # `cache: npm` do setup-node falharia ("lock file is not found"). Por isso a
+      # migração para `npm ci` + cache é CONDICIONADA à presença do lock: ausente =>
+      # `npm install` sem cache; presente => `npm ci` + cache. Assim o CI não fica
+      # "verde até o lock entrar e vermelho depois".
+      - name: Detecta package-lock.json
+        id: lock
+        run: |
+          if [ -f package-lock.json ]; then
+            echo "existe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "existe=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Com lock: habilita o cache de npm (requer o lock como chave de hash) e,
+      # abaixo, usa `npm ci` para um install reproduzível.
+      - name: Configura Node.js (com cache de npm)
+        if: steps.lock.outputs.existe == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Sem lock: setup-node sem cache (o cache exigiria o lock como chave).
+      - name: Configura Node.js (sem cache)
+        if: steps.lock.outputs.existe == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Install reproduzível quando há lock versionado.
+      #
+      # DEPENDÊNCIA DE ORDEM lock x package.json (ver anotacoes/dividas-tecnicas.md
+      # e historico-decisoes.md): `npm ci` EXIGE que o package-lock.json esteja
+      # exatamente em sincronia com o package.json; se o package.json mudar
+      # (ex.: novos `overrides` de segurança) e o lock ainda não tiver sido
+      # regenerado pelo workflow `gerar-package-lock.yml`, o `npm ci` aborta com
+      # EUSAGE ("can only install packages when your package.json and
+      # package-lock.json are in sync"). Para não deixar o CI vermelho nessa
+      # JANELA de regeneração, fazemos um fallback controlado: se o `npm ci` falhar
+      # por dessincronia, caímos para `npm install` (que reconcilia a árvore a
+      # partir do package.json) e seguimos a validação. Assim que o lock for
+      # regenerado e commitado, o `npm ci` volta a passar na primeira tentativa.
+      - name: Instala dependências (npm ci, com fallback se o lock estiver dessincronizado)
+        if: steps.lock.outputs.existe == 'true'
+        run: |
+          if ! npm ci; then
+            echo "::warning::npm ci falhou (provável dessincronia lock x package.json). Caindo para npm install nesta janela; regenere o lock via gerar-package-lock.yml."
+            npm install
+          fi
+
+      # Fallback enquanto o lock não existe: resolve a árvore a partir do
+      # package.json. Remova este passo (e o condicional acima) quando o lock
+      # estiver versionado em definitivo.
+      - name: Instala dependências (npm install, fallback sem lock)
+        if: steps.lock.outputs.existe == 'false'
+        run: npm install
+
+      # Auditoria de dependências: dá visibilidade contínua a vulnerabilidades
+      # conhecidas. Mantemos o passo NÃO-bloqueante (continue-on-error: true) para
+      # que o resultado apareça no log sem travar o build; quando o backlog de
+      # avisos estiver tratado, pode-se remover o continue-on-error para tornar o
+      # gate rígido.
+      - name: Auditoria de dependências (npm audit)
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+      - name: Typecheck (tsc --noEmit)
+        run: npm run typecheck
+
+      - name: Lint (next lint)
+        run: npm run lint
+
+      - name: Testes (vitest run)
+        run: npm test
+
+      - name: Build (next build)
+        run: npm run build
+        # Se o projeto precisar de variáveis de ambiente para o build não falhar,
+        # declare-as aqui com valores dummy (não-secretos, só para a compilação).
+        # Exemplo:
+        # env:
+        #   NEXT_PUBLIC_API_URL: https://example.com
+
+  # Varredura de segredos: roda o gitleaks sobre o código e o histórico para
+  # detectar credenciais (chaves, tokens, senhas) commitadas por engano. Prevenção
+  # contínua; falha o build quando algo suspeito é detectado.
+  secret-scan:
+    name: Varredura de segredos (gitleaks)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+        with:
+          # fetch-depth 0 traz todo o histórico para o gitleaks varrer os commits.
+          fetch-depth: 0
+
+      - name: Executa gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
