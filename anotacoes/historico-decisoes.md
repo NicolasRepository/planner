@@ -2,6 +2,33 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correção de 3 asserções ambíguas em testes do planner (sem tocar em produção).**
+  Na branch `issue/planner-horas-trabalhadas`, o `vitest` acusava 3 falhas por
+  `getByText` encontrando múltiplos elementos. A causa eram as próprias asserções, não a
+  aplicação; só os arquivos de teste foram alterados.
+  - **`components/planner/Summary.test.tsx`:** quando o total do período é igual ao valor
+    da única categoria, o texto (ex.: `2h`) aparece tanto no total geral
+    (`<p class="text-2xl font-semibold">`) quanto na linha de detalhamento
+    (`<span class="font-medium">`). Adicionado o helper `getTotalGeral()` (mesmo padrão do
+    `PlannerApp.test.tsx`: localiza o rótulo "Total de horas" e lê o `nextElementSibling`)
+    e trocado `getByText('2h')` por `expect(getTotalGeral()).toBe('2h')` nos testes
+    "respeita o filtro por categoria" e "soma apenas os lançamentos dentro da janela
+    informada". Intenção de cada teste preservada.
+  - **`components/planner/PlannerApp.test.tsx`:** "Leitura técnica" aparece em 3 lugares
+    (lista do gerenciador, `<option>` do seletor "Categoria" e `<option>` do filtro
+    "Atividade"). A asserção de que a categoria foi criada passou a usar
+    `getByRole('button', { name: 'Excluir Leitura técnica' })`, exclusivo da linha da
+    lista do gerenciador, desambiguando sem mascarar nada.
+  - **Validação:** local NÃO rodável (registro npm 403, sem `node_modules`, conforme
+    AGENTS.md seção 5). Correção por revisão; CI é o gate autoritativo.
+  - **Pendência registrada (fora de escopo desta correção):** foi pedido "integração do
+    banco Vercel + Supabase". O projeto é, por decisão de arquitetura (ver task.json e
+    context.json), client-side com persistência em localStorage atrás da interface
+    `PlannerRepository`, justamente para permitir trocar por um backend depois. Integrar
+    Supabase é uma feature nova (schema, RLS, variáveis de ambiente no painel — itens
+    "fora de escopo"/manuais pelo AGENTS.md seção 4) e NÃO foi feita aqui; deve ser
+    planejada como lote próprio.
+
 - **2026-12-31** — **Correções da revisão semântica do planner (5 pontos).** Na branch
   `issue/planner-horas-trabalhadas`, atendidos os achados do review
   `2026-12-31-201739-review.md`. Quatro correções de código + 1 justificativa.

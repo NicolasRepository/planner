@@ -50,9 +50,13 @@ describe('PlannerApp (integração)', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Adicionar' }));
 
-    // A categoria aparece na lista.
+    // A categoria aparece na lista do gerenciador. "Leitura técnica" repete em
+    // vários lugares (lista, <option> do formulário e do filtro), então
+    // desambiguamos pelo botão de exclusão, exclusivo da linha da lista.
     await waitFor(() =>
-      expect(screen.getByText('Leitura técnica')).toBeInTheDocument(),
+      expect(
+        screen.getByRole('button', { name: 'Excluir Leitura técnica' }),
+      ).toBeInTheDocument(),
     );
 
     // 2) Registra horas de hoje para a nova categoria.

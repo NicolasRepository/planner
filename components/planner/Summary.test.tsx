@@ -17,6 +17,18 @@ const entries: TimeEntry[] = [
 // Janela que cobre os dois dias dos lançamentos acima.
 const windowKeys = ['2024-01-03', '2024-01-04'];
 
+/**
+ * Lê o total geral exibido no cartão (o `<p>` logo abaixo do rótulo "Total de
+ * horas"). Desambigua do detalhamento por categoria, que pode repetir o mesmo
+ * texto quando o total do período é igual ao valor da única categoria.
+ */
+function getTotalGeral(): string {
+  const label = screen.getByText('Total de horas');
+  const valor = label.nextElementSibling;
+  expect(valor, 'valor do total não encontrado').not.toBeNull();
+  return valor!.textContent ?? '';
+}
+
 describe('Summary', () => {
   it('mostra o total geral e o detalhamento por categoria', () => {
     renderWithProviders(
@@ -41,7 +53,8 @@ describe('Summary', () => {
         categoryId="c1"
       />
     );
-    expect(screen.getByText('2h')).toBeInTheDocument();
+    // Total geral = 2h (só a categoria filtrada "Estudos"); "Projeto" sai.
+    expect(getTotalGeral()).toBe('2h');
     expect(screen.queryByText('Projeto')).not.toBeInTheDocument();
   });
 
@@ -56,7 +69,8 @@ describe('Summary', () => {
         categoryId={null}
       />
     );
-    expect(screen.getByText('2h')).toBeInTheDocument();
+    // Total geral = 2h (só o dia 03/01); o 1,5h de Projeto (04/01) fica fora.
+    expect(getTotalGeral()).toBe('2h');
     expect(screen.queryByText('3,5h')).not.toBeInTheDocument();
     expect(screen.getByText('Estudos')).toBeInTheDocument();
     expect(screen.queryByText('Projeto')).not.toBeInTheDocument();
