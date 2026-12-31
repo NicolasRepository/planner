@@ -100,13 +100,26 @@ interface StubOptions {
   selectError?: unknown;
 }
 
+/**
+ * Chamada capturada de `.delete().not(column, operator, value)` em uma tabela.
+ * Captura os ARGUMENTOS do filtro (não só "houve um delete") para que o teste
+ * possa afirmar exatamente o que seria apagado — incluindo a lista `in (...)`
+ * e o ramo "apaga tudo" (keepIds vazio -> `.not('id','is',null)`).
+ */
+interface DeleteCall {
+  table: string;
+  column: unknown;
+  operator: unknown;
+  value: unknown;
+}
+
 function createStubClient(options: StubOptions = {}): {
   client: SupabaseClient;
   upserts: Record<string, unknown[][]>;
-  deletes: string[];
+  deletes: DeleteCall[];
 } {
   const upserts: Record<string, unknown[][]> = {};
-  const deletes: string[] = [];
+  const deletes: DeleteCall[] = [];
 
   const from = (table: string) => ({
     select() {
@@ -124,10 +137,13 @@ function createStubClient(options: StubOptions = {}): {
       return thenable({ data: null, error: null });
     },
     delete() {
-      // .delete() devolve um builder cujo .not() é aguardável.
+      // .delete() devolve um builder cujo .not(column, operator, value) é
+      // aguardável. CAPTURAMOS os três argumentos do filtro para que o teste
+      // verifique o filtro real (regressão na string `in (...)` ou no ramo
+      // "apaga tudo" passaria a falhar).
       return {
-        not() {
-          deletes.push(table);
+        not(column: unknown, operator: unknown, value: unknown) {
+          deletes.push({ table, column, operator, value });
           return thenable({ data: null, error: null });
         },
       };
@@ -142,7 +158,7 @@ function createStubClient(options: StubOptions = {}): {
 }
 
 describe('SupabasePlannerRepository.load', () => {
-  it('mapeia as linhas do banco para os tipos de domínio', async () => {
+  it('mapeia as linhas do banco para os tipos de domínio e sinaliza sucesso', async () => {
     const { client } = createStubClient({
       categories: [{ id: 'c1', name: 'Estudos', color: 'blue' }],
       entries: [
@@ -151,30 +167,46 @@ describe('SupabasePlannerRepository.load', () => {
     });
     const repo = new SupabasePlannerRepository(client);
 
-    const state = await repo.load();
+    const result = await repo.load();
 
-    expect(state.categories).toEqual([
+    expect(result.ok).toBe(true);
+    expect(result.state.categories).toEqual([
       { id: 'c1', name: 'Estudos', color: 'blue' },
     ]);
-    expect(state.entries).toEqual([
+    expect(result.state.entries).toEqual([
       { id: 'e1', categoryId: 'c1', date: '2024-06-01', hours: 3 },
     ]);
   });
 
-  it('cai no estado padrão (sem lançar) quando o stub devolve erro', async () => {
+  it('sinaliza SUCESSO com estado vazio quando o backend está genuinamente vazio', async () => {
+    // Backend vazio (primeira execução) é LIDO com sucesso: ok=true e estado
+    // vazio, diferente de uma falha. O consumidor pode persistir por cima.
+    const { client } = createStubClient({ categories: [], entries: [] });
+    const repo = new SupabasePlannerRepository(client);
+
+    const result = await repo.load();
+
+    expect(result.ok).toBe(true);
+    expect(result.state).toEqual({ categories: [], entries: [] });
+  });
+
+  it('sinaliza FALHA (ok: false) sem lançar quando o stub devolve erro', async () => {
     const { client } = createStubClient({ selectError: new Error('boom') });
     const repo = new SupabasePlannerRepository(client);
 
-    const state = await repo.load();
+    const result = await repo.load();
 
-    // Nunca lança para a UI: devolve o estado padrão semeado.
-    expect(state).toEqual(createDefaultState());
+    // Nunca lança para a UI, MAS marca ok=false para que o consumidor não
+    // grave este estado por cima dos dados reais (evita perda de dados).
+    expect(result.ok).toBe(false);
+    // O estado acompanha só para render seguro: é o padrão semeado.
+    expect(result.state).toEqual(createDefaultState());
   });
 });
 
 describe('SupabasePlannerRepository.save', () => {
   it('faz upsert das categorias e lançamentos presentes no estado', async () => {
-    const { client, upserts, deletes } = createStubClient();
+    const { client, upserts } = createStubClient();
     const repo = new SupabasePlannerRepository(client);
 
     const state: PlannerState = {
@@ -190,12 +222,58 @@ describe('SupabasePlannerRepository.save', () => {
     expect(upserts.time_entries?.[0]).toEqual([
       { id: 'e1', category_id: 'c1', day: '2024-06-01', hours: 2, note: null },
     ]);
-    // Também limpa linhas removidas (delete em ambas as tabelas).
-    expect(deletes).toContain('categories');
-    expect(deletes).toContain('time_entries');
   });
 
-  it('não lança para a UI quando o upsert falha', async () => {
+  it('apaga em cada tabela só as linhas FORA do estado (filtro in (...))', async () => {
+    const { client, deletes } = createStubClient();
+    const repo = new SupabasePlannerRepository(client);
+
+    const state: PlannerState = {
+      categories: [
+        { id: 'c1', name: 'Estudos', color: 'blue' },
+        { id: 'c2', name: 'Projeto', color: 'green' },
+      ],
+      entries: [{ id: 'e1', categoryId: 'c1', date: '2024-06-01', hours: 2 }],
+    };
+
+    await repo.save(state);
+
+    // O delete de time_entries mantém só e1.
+    const entriesDelete = deletes.find((d) => d.table === 'time_entries');
+    expect(entriesDelete).toEqual({
+      table: 'time_entries',
+      column: 'id',
+      operator: 'in',
+      value: '(e1)',
+    });
+
+    // O delete de categories mantém c1 e c2 (ordem preservada da lista).
+    const categoriesDelete = deletes.find((d) => d.table === 'categories');
+    expect(categoriesDelete).toEqual({
+      table: 'categories',
+      column: 'id',
+      operator: 'in',
+      value: '(c1,c2)',
+    });
+  });
+
+  it('usa o ramo "apaga tudo" (.not id is null) quando o estado esvazia uma tabela', async () => {
+    const { client, deletes } = createStubClient();
+    const repo = new SupabasePlannerRepository(client);
+
+    // Estado totalmente vazio: nenhum id a manter em nenhuma das tabelas.
+    const state: PlannerState = { categories: [], entries: [] };
+
+    await repo.save(state);
+
+    // Com keepIds vazio, o filtro vira `.not('id','is',null)` (apaga tudo).
+    expect(deletes).toEqual([
+      { table: 'time_entries', column: 'id', operator: 'is', value: null },
+      { table: 'categories', column: 'id', operator: 'is', value: null },
+    ]);
+  });
+
+  it('propaga a falha (rejeita) quando o upsert erra, para o consumidor sinalizar', async () => {
     // Stub que erra no upsert.
     const client = {
       from: () => ({
@@ -214,6 +292,7 @@ describe('SupabasePlannerRepository.save', () => {
       entries: [],
     };
 
-    await expect(repo.save(state)).resolves.toBeUndefined();
+    // save() re-lança após logar: o PlannerApp captura no .catch e sinaliza.
+    await expect(repo.save(state)).rejects.toThrow('falha');
   });
 });

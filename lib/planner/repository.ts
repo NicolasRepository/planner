@@ -23,15 +23,37 @@ export interface PlannerRepository {
 }
 
 /**
+ * Resultado de um `load()` assíncrono.
+ *
+ * Distingue um carregamento BEM-SUCEDIDO de uma FALHA, sem nunca lançar para a
+ * UI. Isso é crítico para backends duráveis/compartilhados (ex.: Supabase):
+ * um `load()` que falhou NÃO pode ser confundido com "o backend está vazio",
+ * porque o consumidor (PlannerApp) persistiria o estado padrão por cima dos
+ * dados reais e os apagaria (fail-open destrutivo). Com o campo `ok` o
+ * consumidor sabe quando é seguro habilitar a persistência.
+ *
+ * Em ambos os casos `state` é um PlannerState exibível: em caso de falha é um
+ * estado seguro (padrão semeado) só para a renderização, mas `ok: false`
+ * sinaliza que ele NÃO deve ser gravado de volta no backend.
+ */
+export type PlannerLoadResult =
+  | { ok: true; state: PlannerState }
+  | { ok: false; state: PlannerState };
+
+/**
  * Contrato de persistência assíncrono.
  *
  * Backends reais (ex.: Supabase) são inerentemente assíncronos. Este contrato
  * é o que a UI passa a consumir (ver PlannerApp e o factory em
  * create-repository.ts); o localStorage síncrono é adaptado a ele por
  * {@link AsyncLocalStoragePlannerRepository}.
+ *
+ * `load()` devolve um {@link PlannerLoadResult} (nunca lança) para que o
+ * consumidor diferencie sucesso de falha e só habilite a gravação após um
+ * carregamento bem-sucedido.
  */
 export interface AsyncPlannerRepository {
-  load(): Promise<PlannerState>;
+  load(): Promise<PlannerLoadResult>;
   save(state: PlannerState): Promise<void>;
 }
 
@@ -116,8 +138,11 @@ export class AsyncLocalStoragePlannerRepository
     this.inner = inner;
   }
 
-  load(): Promise<PlannerState> {
-    return Promise.resolve(this.inner.load());
+  load(): Promise<PlannerLoadResult> {
+    // O repositório síncrono já nunca lança (devolve o padrão em SSR/dados
+    // corrompidos), então o load por localStorage é sempre tratado como
+    // sucesso: o blast radius é o navegador local, não um backend compartilhado.
+    return Promise.resolve({ ok: true, state: this.inner.load() });
   }
 
   save(state: PlannerState): Promise<void> {

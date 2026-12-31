@@ -14,6 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import {
   type AsyncPlannerRepository,
+  type PlannerLoadResult,
   createDefaultState,
 } from '@/lib/planner/repository';
 import type {
@@ -98,7 +99,7 @@ export class SupabasePlannerRepository implements AsyncPlannerRepository {
     this.client = client;
   }
 
-  async load(): Promise<PlannerState> {
+  async load(): Promise<PlannerLoadResult> {
     try {
       const [categoriesResult, entriesResult] = await Promise.all([
         this.client.from(CATEGORIES_TABLE).select('id, name, color'),
@@ -117,12 +118,19 @@ export class SupabasePlannerRepository implements AsyncPlannerRepository {
         rowToEntry(row as TimeEntryRow),
       );
 
-      return { categories, entries };
+      // Sucesso: o backend pode estar genuinamente vazio (primeira execução),
+      // mas foi LIDO com sucesso, então o consumidor pode persistir por cima.
+      return { ok: true, state: { categories, entries } };
     } catch (error) {
-      // Loga o erro bruto só no servidor/console e devolve o estado padrão.
-      // A UI nunca recebe a mensagem crua do banco (prevencao-de-erros.md).
+      // Loga o erro bruto só no servidor/console; a UI nunca recebe a mensagem
+      // crua do banco (docs/prevencao-de-erros.md). Diferente do caminho
+      // localStorage, aqui NÃO devolvemos o estado padrão como se fosse
+      // verdade: `ok: false` impede o PlannerApp de gravar o padrão por cima
+      // de dados reais e apagá-los (risco de perda de dados do review v1).
+      // O `state` acompanha só para render seguro enquanto a sessão fica
+      // efetivamente somente-leitura até um load bem-sucedido.
       console.error('[SupabasePlannerRepository] falha ao carregar estado:', error);
-      return createDefaultState();
+      return { ok: false, state: createDefaultState() };
     }
   }
 
@@ -131,6 +139,11 @@ export class SupabasePlannerRepository implements AsyncPlannerRepository {
       const categoryRows = state.categories.map(categoryToRow);
       const entryRows = state.entries.map(entryToRow);
 
+      // Ordem segura: SEMPRE faz os upserts ANTES dos deletes, para que uma
+      // falha no meio nunca apague uma linha antes de inserir/atualizar seu
+      // substituto (nunca há "wipe antes de escrever"). As quatro chamadas são
+      // round-trips independentes (não há transação única: ver findings/notas).
+      //
       // 1) Upsert das categorias e lançamentos presentes no estado.
       if (categoryRows.length > 0) {
         const { error } = await this.client
@@ -145,10 +158,11 @@ export class SupabasePlannerRepository implements AsyncPlannerRepository {
         if (error) throw error;
       }
 
-      // 2) Remove do banco as linhas que não existem mais no estado.
+      // 2) Só então remove do banco as linhas que não existem mais no estado.
       //    (A FK time_entries.category_id ON DELETE CASCADE cuida dos
       //    lançamentos órfãos quando uma categoria some, mas também apagamos
-      //    lançamentos removidos individualmente.)
+      //    lançamentos removidos individualmente.) Apaga os lançamentos antes
+      //    das categorias para não depender só da cascata.
       await this.deleteMissing(
         TIME_ENTRIES_TABLE,
         entryRows.map((row) => row.id),
@@ -158,8 +172,12 @@ export class SupabasePlannerRepository implements AsyncPlannerRepository {
         categoryRows.map((row) => row.id),
       );
     } catch (error) {
-      // Como no load: loga o erro bruto e não propaga para a UI.
+      // Loga o erro bruto no servidor/console (não vaza para a UI) e RE-LANÇA
+      // para que o chamador saiba que a persistência divergiu do estado em
+      // memória. O PlannerApp trata essa rejeição no `.catch` do efeito de
+      // save (antes o erro era engolido aqui e nada sinalizava a falha).
       console.error('[SupabasePlannerRepository] falha ao salvar estado:', error);
+      throw error;
     }
   }
 

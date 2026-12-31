@@ -61,6 +61,13 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
   const [state, setState] = React.useState<PlannerState>(() =>
     createDefaultState(),
   );
+  // Só habilitamos a persistência depois de um load BEM-SUCEDIDO. Se o load
+  // falhar (ex.: erro transitório do Supabase), a sessão fica somente-leitura:
+  // não gravamos o estado padrão por cima dos dados reais (evita o fail-open
+  // destrutivo descrito no review). Começa false e vira true apenas em sucesso.
+  const [persistEnabled, setPersistEnabled] = React.useState(false);
+  // Sinaliza (sem bloquear) que a leitura inicial do backend falhou.
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [filterCategoryId, setFilterCategoryId] = React.useState<string | null>(
     null,
   );
@@ -74,8 +81,22 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
     const repo = repoRef.current;
     async function carregar() {
       if (repo) {
-        const carregado = await repo.load();
-        if (!cancelled) setState(carregado);
+        const resultado = await repo.load();
+        if (!cancelled) {
+          // Só adotamos o estado como fonte da verdade e habilitamos a
+          // gravação quando o load foi BEM-SUCEDIDO. Em falha, mostramos o
+          // estado seguro que veio junto, marcamos a sessão como somente-leitura
+          // e sinalizamos o erro — sem gravar nada por cima do backend.
+          setState(resultado.state);
+          if (resultado.ok) {
+            setPersistEnabled(true);
+          } else {
+            setLoadFailed(true);
+          }
+        }
+      } else {
+        // Sem repositório injetado não há o que carregar; nada a persistir.
+        if (!cancelled) setPersistEnabled(true);
       }
       if (!cancelled) setMounted(true);
     }
@@ -85,16 +106,19 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
     };
   }, []);
 
-  // Persiste a cada mudança de estado, mas só depois de montado (não queremos
-  // sobrescrever o storage com o estado padrão antes de ter carregado). O save
-  // é assíncrono: não bloqueamos a UI (fire-and-forget) e logamos eventuais
-  // falhas. O repositório já não lança para a UI, mas o .catch é defesa extra.
+  // Persiste a cada mudança de estado, mas só depois de um load bem-sucedido
+  // (persistEnabled). Isso garante que NUNCA sobrescrevemos o backend com o
+  // estado padrão antes de ter lido os dados reais — nem no caminho feliz
+  // (estado padrão pré-load) nem após um load que falhou (sessão somente-
+  // leitura). O save é assíncrono (fire-and-forget) e logamos eventuais falhas;
+  // o repositório do Supabase re-lança, então este .catch captura e sinaliza.
   React.useEffect(() => {
-    if (!mounted) return;
+    if (!persistEnabled) return;
     void Promise.resolve(repoRef.current?.save(state)).catch((error) => {
       console.error('[PlannerApp] falha ao salvar o estado:', error);
+      setLoadFailed(true);
     });
-  }, [state, mounted]);
+  }, [state, persistEnabled]);
 
   // Se a categoria filtrada foi removida, volta para "Todas".
   React.useEffect(() => {
@@ -163,6 +187,15 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
 
   return (
     <div className="space-y-6">
+      {loadFailed && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          Não foi possível sincronizar com o servidor. Suas alterações podem não
+          estar sendo salvas. Recarregue a página para tentar novamente.
+        </div>
+      )}
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>Atividade ao longo do tempo</CardTitle>

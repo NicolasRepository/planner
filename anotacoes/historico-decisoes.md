@@ -2,6 +2,66 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correções da revisão semântica v1 da integração Supabase
+  (`2026-12-31-210515-review.md`, veredito NEEDS_CHANGES).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os 5 achados do review (1 bloqueante de
+  perda de dados + 4 relacionados). Só código de aplicação e testes mudaram; o schema SQL
+  e os docs da FEAT-002 ficaram intactos.
+  - **BLOQUEANTE — load falho não pode mais sobrescrever o backend (risco real de perda
+    de dados).** Antes, `SupabasePlannerRepository.load()` engolia QUALQUER erro e devolvia
+    `createDefaultState()` (as 2 categorias semeadas), indistinguível de um backend
+    genuinamente vazio. O `PlannerApp` adotava isso como estado vivo, marcava `mounted` e o
+    efeito de persistência gravava de volta — fazendo upsert dos 2 padrões e delete-missing
+    de TODAS as linhas reais. Em `localStorage` o estrago era local; num backend Supabase
+    durável/compartilhado, um único erro transitório de leitura APAGAVA os dados reais.
+    - **Correção (contrato):** `AsyncPlannerRepository.load()` agora devolve um tipo
+      discriminado `PlannerLoadResult = { ok: true; state } | { ok: false; state }`
+      (em `lib/planner/repository.ts`), em vez de um `PlannerState` cru. Mantém a garantia
+      de NUNCA lançar para a UI (prevencao-de-erros.md), mas separa "vazio/OK" de "falha".
+    - `SupabasePlannerRepository.load()`: sucesso -> `{ ok: true, state }` (inclusive quando
+      o backend está vazio); erro -> loga o erro bruto no servidor e devolve
+      `{ ok: false, state: createDefaultState() }` (o `state` acompanha só para render
+      seguro, mas `ok: false` diz "não grave isto de volta").
+    - `AsyncLocalStoragePlannerRepository.load()`: sempre `{ ok: true, state }` (o
+      localStorage não lança e o blast radius é o navegador local).
+    - **`PlannerApp.tsx`:** nova flag `persistEnabled`, ligada SÓ após um load bem-sucedido;
+      o efeito de save só dispara com `persistEnabled`. Em load falho, a sessão fica
+      efetivamente SOMENTE-LEITURA, mostra um aviso NÃO bloqueante (`role="alert"`, pt-BR) e
+      não grava nada por cima do backend. O esqueleto/`mounted` e a SSR-safety foram
+      preservados (o `mounted` vira true após o load em qualquer caso).
+  - **Issues 4 e 5 (ramo "apaga tudo" e "save sempre deleta") — resolvidos pelo mesmo
+    portão:** como o `save()` agora só roda depois de um load REAL bem-sucedido, o ramo
+    `deleteMissing` com `keepIds` vazio (apaga tudo) só acontece a partir de uma ação
+    genuína do usuário ("removi tudo"), nunca do fallback de erro.
+  - **Issue 2 (save não-atômico / falha silenciosa):** mantida a ordem SEGURA
+    write-before-delete (upserts das duas tabelas ANTES de qualquer delete; apaga
+    `time_entries` antes de `categories`), agora documentada em comentário — uma falha no
+    meio nunca apaga antes de inserir o substituto. O `save()` agora RE-LANÇA após logar
+    (antes engolia o erro), e o `PlannerApp` captura no `.catch` do efeito e acende o mesmo
+    aviso. Decisão: transação/RPC única no banco ficou FORA DE ESCOPO (exigiria função
+    server-side e não é necessária para limitar o risco); o resíduo (dois round-trips não
+    são um replace-all atômico) está documentado como limitação conhecida e trilha de
+    evolução.
+  - **Issue 3 (filtro delete-missing nunca exercitado):** o stub em memória do
+    `SupabaseClient` agora CAPTURA os argumentos de `.delete().not(column, operator, value)`.
+    Novos testes afirmam o filtro exato do ramo `in (...)` (valores `'(e1)'` e `'(c1,c2)'`)
+    E do ramo "apaga tudo" com `keepIds` vazio (`.not('id','is',null)`).
+  - **Testes adicionais (sem rede):** em `PlannerApp.test.tsx`, um `FailingLoadRepository`
+    (load -> `{ ok: false }`) prova que NENHUM `save()` é chamado após load falho, mesmo
+    depois de o usuário interagir, e que o banner de aviso aparece. Em
+    `supabase-repository.test.ts`, `load()` passou a ser verificado pela nova forma `ok`
+    (sucesso com dados, sucesso vazio, falha), e o teste de erro no `save()` agora espera
+    REJEIÇÃO (o repositório re-lança).
+  - **Arquivos:** `lib/planner/repository.ts`, `lib/planner/supabase-repository.ts`,
+    `components/planner/PlannerApp.tsx`, `lib/planner/supabase-repository.test.ts`,
+    `components/planner/PlannerApp.test.tsx`. Nenhuma mudança em SQL/docs (FEAT-002 intacta).
+  - **Validação:** não rodável localmente (registro npm 403, AGENTS.md §5); revisão de
+    código + correto por construção; CI (Node 22) é o gate. Atenção mantida ao
+    `no-empty-interface` do `next lint` — `PlannerLoadResult` é um `type` (união), não
+    interface.
+  - **Pendências:** replace-all do `save()` segue não-atômico por design (dois round-trips;
+    RPC transacional é a evolução); sem auth ainda (dados públicos sob a política anon).
+
 - **2026-12-31** — **FEAT-002: schema SQL versionado (tabelas + índices + RLS) e runbook
   manual de setup do Supabase.** Na branch `issue/planner-horas-trabalhadas`, fechamento do
   lote Supabase: só SQL, Markdown e registro vivo (NENHUM código de aplicação tocado). O
