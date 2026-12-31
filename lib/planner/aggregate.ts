@@ -48,6 +48,49 @@ export function totalHours(
 }
 
 /**
+ * Soma total de horas considerando apenas os lançamentos cujos dias estão
+ * dentro de `dayKeys` (a janela renderizada), opcionalmente filtrada por
+ * categoria. Lançamentos fora da janela não entram no total.
+ */
+export function totalHoursInRange(
+  entries: TimeEntry[],
+  dayKeys: Iterable<string>,
+  opts?: AggregateOptions,
+): number {
+  const allowed = dayKeys instanceof Set ? dayKeys : new Set(dayKeys);
+  let total = 0;
+  for (const entry of entries) {
+    if (!matchesCategory(entry, opts)) continue;
+    if (!allowed.has(entry.date)) continue;
+    total += entry.hours;
+  }
+  return total;
+}
+
+/**
+ * Maior total diário de horas observado apenas dentro de `dayKeys` (a janela
+ * renderizada), opcionalmente filtrada por categoria. Serve de referência para
+ * a escala de intensidade do heatmap, de modo que lançamentos fora da janela
+ * não alteram as cores das células visíveis. Retorna 0 quando não há horas na
+ * janela.
+ */
+export function maxHoursInRange(
+  entries: TimeEntry[],
+  dayKeys: Iterable<string>,
+  opts?: AggregateOptions,
+): number {
+  const allowed = dayKeys instanceof Set ? dayKeys : new Set(dayKeys);
+  const byDay: Record<string, number> = {};
+  for (const entry of entries) {
+    if (!matchesCategory(entry, opts)) continue;
+    if (!allowed.has(entry.date)) continue;
+    byDay[entry.date] = (byDay[entry.date] ?? 0) + entry.hours;
+  }
+  const values = Object.values(byDay);
+  return values.length ? Math.max(...values) : 0;
+}
+
+/**
  * Soma de horas por categoria num dia específico.
  * Categorias sem lançamentos no dia não aparecem no resultado.
  */

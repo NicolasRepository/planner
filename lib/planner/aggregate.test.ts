@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   hoursByDay,
   totalHours,
+  totalHoursInRange,
+  maxHoursInRange,
   hoursByCategoryForDay,
   intensityLevel,
 } from '@/lib/planner/aggregate';
@@ -45,6 +47,65 @@ describe('totalHours', () => {
 
   it('retorna 0 para lista vazia', () => {
     expect(totalHours([])).toBe(0);
+  });
+});
+
+describe('totalHoursInRange', () => {
+  it('soma apenas os lançamentos cujos dias estão na janela', () => {
+    // Janela cobre só 2024-06-01; o dia 2024-06-02 (4h) fica de fora.
+    expect(totalHoursInRange(entries, ['2024-06-01'])).toBe(6.5);
+  });
+
+  it('aceita um Set de chaves de dia', () => {
+    expect(totalHoursInRange(entries, new Set(['2024-06-02']))).toBe(4);
+  });
+
+  it('respeita o filtro por categoria dentro da janela', () => {
+    expect(
+      totalHoursInRange(entries, ['2024-06-01', '2024-06-02'], {
+        categoryId: 'estudos',
+      }),
+    ).toBe(7.5);
+  });
+
+  it('ignora lançamentos fora da janela mesmo com categoria casada', () => {
+    // 'projeto' só lança em 2024-06-01; janela sem esse dia => 0.
+    expect(
+      totalHoursInRange(entries, ['2024-06-02'], { categoryId: 'projeto' }),
+    ).toBe(0);
+  });
+
+  it('retorna 0 para janela vazia', () => {
+    expect(totalHoursInRange(entries, [])).toBe(0);
+  });
+});
+
+describe('maxHoursInRange', () => {
+  it('considera o maior total diário apenas dentro da janela', () => {
+    // Dentro de toda a janela: dia 06-01 soma 6.5, dia 06-02 soma 4 => max 6.5.
+    expect(maxHoursInRange(entries, ['2024-06-01', '2024-06-02'])).toBe(6.5);
+  });
+
+  it('não deixa lançamentos fora da janela elevarem o max', () => {
+    const comForaDaJanela: TimeEntry[] = [
+      ...entries,
+      // Dia enorme, porém fora da janela renderizada:
+      { id: '99', categoryId: 'estudos', date: '2030-01-01', hours: 100 },
+    ];
+    // Janela só com 2024-06-02 (4h): o dia de 100h não pode entrar no max.
+    expect(maxHoursInRange(comForaDaJanela, ['2024-06-02'])).toBe(4);
+  });
+
+  it('filtra por categoria ao calcular o max da janela', () => {
+    // Em 2024-06-01, 'estudos' soma 3.5 (2 + 1.5), 'projeto' soma 3.
+    expect(
+      maxHoursInRange(entries, ['2024-06-01'], { categoryId: 'estudos' }),
+    ).toBe(3.5);
+  });
+
+  it('retorna 0 quando não há horas na janela', () => {
+    expect(maxHoursInRange(entries, ['2024-12-25'])).toBe(0);
+    expect(maxHoursInRange([], ['2024-06-01'])).toBe(0);
   });
 });
 
