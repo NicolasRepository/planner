@@ -2,6 +2,29 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Endurecimento da allowlist do gitleaks (PR #4, ainda
+  vermelho no secret-scan).** Na branch `issue/planner-horas-trabalhadas`, o job
+  "Varredura de segredos (gitleaks)" (8.24.3) continuava falhando mesmo com o
+  `.gitleaks.toml` já presente: o log confirmava que a config era lida ("using
+  existing gitleaks config"), mas a allowlist só por `paths` NÃO suprimia o achado
+  `generic-api-key` em `lib/auth/session.test.ts:14` no modo diff
+  (`gitleaks detect --log-opts=--no-merges --first-parent <range>`). **Correção:**
+  mantida a mesma `[[allowlists]]` estreita (e `[extend] useDefault = true`
+  intacto), agora com TRÊS critérios no MESMO bloco, já que o gitleaks suprime o
+  achado quando QUALQUER critério casa:
+  1. `paths = [ '''lib/auth/.*\.test\.ts$''' ]` (inalterado);
+  2. `regexTarget = "match"` + `regexes = [ '''segredo-de-teste[\w-]*''' ]`,
+     casando o VALOR literal de teste (`segredo-de-teste-bem-longo-123456`) e
+     quaisquer outros segredos de teste no mesmo padrão;
+  3. `stopwords = [ "segredo-de-teste" ]`, via de supressão por substring do
+     segredo detectado.
+  Grep confirmou que `segredo-de-teste` só aparece em `session.test.ts` (nenhum
+  outro teste de auth usa literal parecido). Nenhum código de produção alterado;
+  `session.test.ts` preservado. TOML validado localmente com `tomllib` (schema
+  8.24.x: `paths`/`regexes`/`stopwords` como listas de strings no mesmo bloco).
+  gitleaks não está instalado na sandbox e o registro npm está bloqueado (HTTP
+  403), então a validação autoritativa é o CI do PR #4.
+
 - **2026-12-31** — **Fix do CI do PR #4: 3 defeitos de teste/config (sem tocar em
   produção).** Na branch `issue/planner-horas-trabalhadas`, corrigidos os 3 pontos
   que derrubavam o CI do PR #4. Nenhum era bug de produção; `lib/auth/password.ts`,

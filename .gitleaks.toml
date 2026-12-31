@@ -16,13 +16,34 @@
 [extend]
 useDefault = true
 
-# Allowlist global, restrita por caminho: só neutraliza achados em arquivos de
-# teste de auth. `paths` é uma lista de regexes casadas contra o CAMINHO do
-# arquivo pelo gitleaks; qualquer achado num arquivo cujo caminho case é
-# ignorado. Mantida o mais estreita possível (só `*.test.ts` de `lib/auth/`)
-# para não cegar o scanner no código de produção.
+# Allowlist global, restrita e com MÚLTIPLOS critérios: o gitleaks suprime o
+# achado quando QUALQUER critério da mesma allowlist casa. Combinamos três vias
+# para garantir a supressão do falso-positivo conhecido sem cegar o scanner no
+# resto do código:
+#
+# 1. `paths` — lista de regexes casadas contra o CAMINHO do arquivo. Mantida o
+#    mais estreita possível (só `*.test.ts` de `lib/auth/`).
+# 2. `regexes` — lista de regexes casadas contra o VALOR detectado. Com
+#    `regexTarget = "match"` o gitleaks casa o trecho encontrado pela regra; a
+#    regex abaixo casa o literal de teste `segredo-de-teste-bem-longo-123456`
+#    (e quaisquer outros segredos de teste no mesmo padrão `segredo-de-teste*`).
+# 3. `stopwords` — lista de substrings; se o segredo detectado CONTÉM a
+#    substring, o achado é ignorado. Fragmento estável `segredo-de-teste`.
+#
+# Observação: no scan em modo diff (`gitleaks detect --log-opts=...`) a allowlist
+# só por `paths` não neutralizava o achado de forma confiável; por isso somamos
+# `regexes` + `stopwords`, que casam o próprio valor do segredo de teste.
 [[allowlists]]
 description = "Segredos de teste inofensivos em testes de auth (lib/auth/*.test.ts)"
 paths = [
   '''lib/auth/.*\.test\.ts$''',
+]
+# `regexTarget = "match"` faz as `regexes` abaixo casarem contra o trecho
+# detectado pela regra (o valor do segredo), não contra a linha inteira.
+regexTarget = "match"
+regexes = [
+  '''segredo-de-teste[\w-]*''',
+]
+stopwords = [
+  "segredo-de-teste",
 ]
