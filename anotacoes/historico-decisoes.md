@@ -2,6 +2,58 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-11** — **FEAT-003: fiação do app — container client-side do planner,
+  página inicial e metadata do produto.** Encerrada na branch
+  `issue/planner-horas-trabalhadas` (a partir de `develop`) a composição do planner,
+  conectando a camada de domínio (FEAT-001) aos componentes de UI (FEAT-002).
+  - **`components/planner/PlannerApp.tsx` ('use client'):** container único que mantém
+    `{ categories, entries }` (via `PlannerState`) e `filterCategoryId` em estado React.
+    Carrega do repositório **somente após montar** (`useEffect` + flag `mounted`) para
+    evitar divergência de hidratação SSR/cliente; enquanto não monta, renderiza um
+    **esqueleto** com `aria-busy`/texto `sr-only` (ver `docs/prevencao-de-erros.md`).
+    Persiste a cada mudança de estado com um segundo `useEffect` (só depois de montado,
+    para não sobrescrever o storage com o estado padrão). Fia os callbacks aos helpers
+    imutáveis de `repository.ts`: `addCategory`/`renameCategory`/`removeCategory`
+    (remoção em CASCATA dos lançamentos) e `upsertEntry`. O `filterCategoryId` flui para
+    `Heatmap` e `Summary`, que o repassam às funções de agregação; se a categoria
+    filtrada é removida, o filtro volta a "Todas". Heatmap de 53 semanas terminando hoje
+    (`toDayKey(new Date())`).
+  - **Injeção de repositório:** `PlannerApp` aceita `repository?: PlannerRepository`
+    (padrão `LocalStoragePlannerRepository`). Mantém a UI falando só com a interface e
+    permite testes determinísticos. **`test/helpers.tsx` não mudou** (sem Context/provider
+    novo — o estado vive no próprio container).
+  - **`app/page.tsx`:** deixa de ser placeholder; Server Component fino com um único
+    `<h1>` pt-BR ("Planner de horas") + descrição curta, layout mobile-first
+    (`max-w-5xl`, padding responsivo) renderizando `<PlannerApp />`.
+  - **`app/layout.tsx`:** metadata do produto em pt-BR (title default "Planner de horas"
+    + template "%s · Planner de horas", description sobre registrar horas trabalhadas);
+    `lang="pt-BR"` mantido. Removido o placeholder "Web Template".
+  - **Teste de integração `components/planner/PlannerApp.test.tsx`:** com `localStorage`
+    limpo em `beforeEach`, exercita o caminho REAL de wiring + agregação — adicionar
+    categoria + registrar horas aumenta o total do Resumo e deixa a célula do heatmap de
+    hoje com `data-level > 0`; aplicar o filtro de atividade restringe o total à
+    categoria. Nada de valores estáticos: tudo derivado dos lançamentos, então o teste
+    quebra se a agregação/fiação for revertida.
+  - **Decisões e racional:**
+    - **Persistência em `localStorage` por trás da interface `PlannerRepository`:** não há
+      backend/serviços disponíveis ou permitidos neste ambiente e o usuário não pode
+      fornecer credenciais; a interface deixa um backend real substituir o storage depois
+      sem tocar na UI.
+    - **Guarda de montagem (skeleton):** evita _hydration mismatch_ (o HTML do servidor não
+      conhece o `localStorage`) e dá percepção de carregamento.
+    - **Estado no container, sem provider novo:** o escopo é uma página única; um Context
+      seria abstração desnecessária (YAGNI). Se surgirem múltiplos consumidores, extrair
+      para um `PlannerProvider` e registrá-lo em `renderWithProviders`.
+  - **Sem novas dependências npm** (React 18, Tailwind, lucide-react já presentes);
+    `package.json` inalterado, logo **não é preciso regenerar `package-lock.json`**.
+  - **Validação:** por revisão de código + CI (registro npm retorna 403 no sandbox, então
+    sem `install`/`test`/`build`/`typecheck`/`lint` locais, conforme AGENTS.md §5). O CI
+    (`.github/workflows/ci.yml`, Node 22) é a porta autoritativa.
+  - **Pendências:** troca futura por backend real (implementar outro `PlannerRepository`);
+    edição/remoção de lançamentos individuais pela UI ainda não exposta (helpers
+    `upsertEntry`/`removeEntry` já existem); métricas de performance (Lighthouse/CWV) só
+    mensuráveis em CI/preview.
+
 - **2026-12-10** — **FEAT-002: componentes de UI do planner em `components/planner/`
   + primitivos shadcn em `components/ui/` + `lib/planner/palette.ts`.** Criados na branch
   `issue/planner-horas-trabalhadas` os componentes apresentacionais/interativos sobre a

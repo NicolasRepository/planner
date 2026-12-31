@@ -1,20 +1,20 @@
-// PLACEHOLDER: substitua por sua página inicial real. Páginas de feature não fazem parte do template.
-import { cn } from '@/lib/utils';
+import { PlannerApp } from '@/components/planner/PlannerApp';
 
 export default function HomePage() {
   return (
-    <main
-      className={cn(
-        'flex min-h-screen flex-col items-center justify-center gap-4 p-8 text-center'
-      )}
-    >
-      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-        Template base pronto
-      </h1>
-      <p className="max-w-prose text-muted-foreground">
-        Este é o ponto de partida do template. As páginas de feature não fazem
-        parte do template: comece a construir a sua a partir daqui.
-      </p>
+    <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:py-12">
+      <header className="mb-8 space-y-2">
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
+          Planner de horas
+        </h1>
+        <p className="max-w-prose text-muted-foreground">
+          Registre as horas dedicadas aos seus projetos pessoais, organize por
+          categorias e acompanhe sua constância num mapa de atividade no estilo
+          do GitHub.
+        </p>
+      </header>
+
+      <PlannerApp />
     </main>
   );
 }
