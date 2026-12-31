@@ -13,6 +13,16 @@ projeto comece já alinhado com boas práticas.
 - Backend e deploy a cargo de um **provedor de deploy/backend** à escolha do
   projeto (nenhum provedor específico vem acoplado)
 
+## Persistência / Supabase
+
+A persistência fica atrás da interface `PlannerRepository` e o backend é
+escolhido **em tempo de execução** pelas variáveis de ambiente: com
+`NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` presentes o app usa
+o **Supabase (Postgres)**; sem elas, cai no **`localStorage`** do navegador
+(padrão offline/dev). A configuração do Supabase é um **passo manual** (criar o
+projeto, rodar a migration SQL e definir as variáveis local e na Vercel) —
+veja o runbook em [`docs/supabase-setup.md`](./docs/supabase-setup.md).
+
 ## Estrutura de pastas
 
 - `app/` — rotas do App Router (`layout.tsx`, `page.tsx`, `globals.css`)

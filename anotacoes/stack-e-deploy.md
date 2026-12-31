@@ -5,8 +5,22 @@
 
 ## Alvo de deploy
 
-- **Provedor de deploy:** _(a definir — ex.: um provedor que detecta Next.js
-  automaticamente)_
+> Entendimento atual (confirmar contra o estado real); não é promessa.
+
+- **Provedor de deploy:** **Vercel** (detecta Next.js automaticamente).
+- **Backend / dados:** **Supabase (Postgres)**, selecionado em tempo de execução
+  pela presença das variáveis `NEXT_PUBLIC_SUPABASE_URL` e
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Sem essas variáveis o app cai no
+  **`localStorage`** do navegador (fallback offline/dev). A seleção vive em
+  `lib/planner/create-repository.ts` (`createPlannerRepository()` via
+  `hasSupabaseEnv()` em `lib/supabase/client.ts`).
+- **Setup do Supabase é manual:** criar o projeto, rodar
+  `supabase/migrations/0001_init_planner.sql` no SQL Editor e definir as duas
+  variáveis `NEXT_PUBLIC_SUPABASE_*` local (`.env.local`) e na Vercel
+  (Production + Preview). Runbook em [`../docs/supabase-setup.md`](../docs/supabase-setup.md).
+- **Segurança (fase atual):** sem auth; política RLS `anon`-permissiva torna os
+  dados efetivamente públicos (quem tem URL + chave anon lê/escreve). Variante
+  por usuário (`auth.uid()`) documentada e comentada na migration como evolução.
 - **Produção:** branch `main`. **Previews/testes:** branch `develop`.
 
 ## Runtime / versão de Node

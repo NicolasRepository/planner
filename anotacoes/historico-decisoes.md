@@ -2,6 +2,61 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **FEAT-002: schema SQL versionado (tabelas + índices + RLS) e runbook
+  manual de setup do Supabase.** Na branch `issue/planner-horas-trabalhadas`, fechamento do
+  lote Supabase: só SQL, Markdown e registro vivo (NENHUM código de aplicação tocado). O
+  schema casa exatamente com o contrato de colunas que a FEAT-001 já mapeia em
+  `lib/planner/supabase-repository.ts`.
+  - **Visão geral do lote Supabase (FEAT-001 + FEAT-002):** persistência continua atrás da
+    interface `PlannerRepository`; a FEAT-001 criou o contrato ASSÍNCRONO
+    (`AsyncPlannerRepository`), o `SupabasePlannerRepository`, o cliente
+    `lib/supabase/client.ts` e a FÁBRICA `createPlannerRepository()` que faz AUTO-SELEÇÃO
+    (env presente -> Supabase; ausente -> `localStorage`). A FEAT-002 entrega a parte que o
+    usuário aplica manualmente.
+  - **`supabase/migrations/0001_init_planner.sql` (novo):**
+    - `categories (id uuid pk default gen_random_uuid(), name text not null, color text not
+      null check (color in ('blue','green','orange','purple','red','teal')))` — o CHECK bate
+      com `COLOR_KEYS` em `lib/planner/types.ts`.
+    - `time_entries (id uuid pk default gen_random_uuid(), category_id uuid not null
+      references categories(id) ON DELETE CASCADE, day date not null, hours numeric not null
+      check (hours >= 0), note text)`. A coluna de data é `day` (o domínio `TimeEntry.date`
+      mapeia para `day`, NÃO `date`), como já fixado pelos mapeadores da FEAT-001.
+    - Índices `time_entries_category_id_idx` e `time_entries_day_idx` para as consultas de
+      agregação/heatmap.
+    - **ON DELETE CASCADE** espelha a cascata de `removeCategory` no domínio e a estratégia
+      de delete do `save()` do repositório.
+  - **Decisão de RLS (chave):** `enable row level security` nas DUAS tabelas + políticas
+    EXPLÍCITAS por operação (select/insert/update/delete), seguindo
+    `docs/prevencao-de-erros.md` (nunca confiar só no GRANT; o RLS é que restringe). Como a
+    fase é SINGLE-USER, client-side, usa a chave ANON e NÃO tem auth, as políticas liberam
+    tudo para o papel `anon`. Implicação documentada em comentário SQL e no runbook: os
+    dados ficam EFETIVAMENTE PÚBLICOS (quem tem URL + chave anon lê/escreve). Incluída, toda
+    COMENTADA, a variante por usuário (coluna `user_id uuid default auth.uid()` + políticas
+    `using (auth.uid() = user_id)` para `authenticated`) como trilha de evolução quando
+    houver Supabase Auth. NÃO foi implementado fluxo de login (fora de escopo desta fase).
+  - **`docs/supabase-setup.md` (novo, pt-BR):** runbook numerado que o usuário segue sozinho
+    — (1) criar projeto e copiar Project URL + anon public key; (2) rodar a migration no SQL
+    Editor e CONFIRMAR que salvou/rodou (conteúdo colado em painel pode falhar em silêncio);
+    (3) copiar `.env.example` -> `.env.local` e preencher as duas `NEXT_PUBLIC_SUPABASE_*`;
+    (4) na Vercel, adicionar as mesmas variáveis em Production + Preview e redeploy; (5)
+    explicação da auto-seleção (env presente -> Supabase; ausente -> localStorage) e
+    reafirmação da implicação de segurança RLS/anon com ponteiro para a variante por
+    usuário. Sem credenciais reais.
+  - **`README.md`:** nova seção "Persistência / Supabase" resumindo a auto-seleção e que o
+    setup é manual, com link para `docs/supabase-setup.md`.
+  - **`anotacoes/stack-e-deploy.md`:** "Alvo de deploy" agora registra Vercel (deploy) +
+    Supabase/Postgres (backend por `NEXT_PUBLIC_SUPABASE_*`) com fallback `localStorage`,
+    como entendimento atual.
+  - **Validação:** SQL NÃO roda nesta sandbox (sem banco) — verificação por REVISÃO, cruzando
+    nomes/tipos de coluna com `lib/planner/supabase-repository.ts` e `types.ts`; o usuário
+    roda a migration manualmente. Mudança só de SQL/Markdown/registro vivo, então sem
+    build/test/typecheck/lint (e o registro npm segue em 403 nesta janela; o CI, Node 22, é
+    o gate). Lembrete herdado da FEAT-001: adicionar `@supabase/supabase-js` dessincroniza o
+    `package-lock.json`, que precisa ser regenerado num runner (`gerar-package-lock.yml`).
+  - **Pendências:** sem autenticação ainda — sob a política `anon`-permissiva os dados são
+    públicos (mitigação = adotar a variante por usuário comentada na migration quando houver
+    Auth); edição/remoção de lançamentos individuais pela UI ainda não exposta.
+
 - **2026-12-31** — **FEAT-001: Supabase como backend selecionável atrás da abstração
   `PlannerRepository` (ponte síncrono -> assíncrono + auto-seleção).** Na branch
   `issue/planner-horas-trabalhadas`, implementado todo o código de aplicação/config/testes
