@@ -2,6 +2,46 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-10** — **FEAT-001: camada de domínio + persistência do planner em
+  `lib/planner/` (sem UI).** Criados na branch `issue/planner-horas-trabalhadas` os
+  módulos puros e a persistência client-side, com testes Vitest co-locados em pt-BR.
+  - **Arquivos novos:** `lib/planner/types.ts` (`Category`, `TimeEntry`, `PlannerState`,
+    `COLOR_KEYS`, `PaletteColor`), `lib/planner/id.ts` (`newId` via
+    `crypto.randomUUID()` com fallback `Math.random`), `lib/planner/date.ts`
+    (`toDayKey`/`parseDayKey`/`addDays`/`startOfWeekSunday`/`eachDayInRange`/
+    `buildHeatmapWeeks`), `lib/planner/aggregate.ts` (`hoursByDay`/`totalHours`/
+    `hoursByCategoryForDay`/`intensityLevel`), `lib/planner/repository.ts`
+    (`PlannerRepository`, `LocalStoragePlannerRepository` na chave `planner:v1`,
+    `createDefaultState`, e helpers imutáveis `addCategory`/`renameCategory`/
+    `removeCategory`/`upsertEntry`/`removeEntry`). Testes:
+    `date.test.ts`, `aggregate.test.ts`, `repository.test.ts`.
+  - **Decisões e racional:**
+    - **Datas seguras quanto a fuso:** chaves de dia derivam das partes LOCAIS da `Date`
+      (`getFullYear/Month/Date`), nunca de `toISOString()`, para evitar erro de ±1 dia
+      perto da meia-noite. Teste cobre `new Date(2024,0,1) -> '2024-01-01'`.
+    - **Heatmap estilo GitHub:** `buildHeatmapWeeks` devolve colunas-semana (cada uma com
+      7 posições domingo..sábado), da mais antiga para a mais recente; dias após o
+      `endKey` na semana atual são preenchidos com `''`.
+    - **`intensityLevel`:** 0 quando `hours<=0`; guarda `max<=0 -> 0` (sem divisão por
+      zero); quartis de `max` para 1..4, saturando em 4.
+    - **Repositório nunca lança:** fora do navegador (SSR) ou com `localStorage`
+      inacessível devolve `createDefaultState()`; `JSON.parse` em try/catch e validação de
+      shape antes de confiar no conteúdo. `createDefaultState` semeia "Estudos" (blue) e
+      "Projeto pessoal" (green).
+    - **Helpers imutáveis:** nenhum muta o estado recebido; `removeCategory` apaga em
+      cascata os lançamentos da categoria (coberto por teste); `upsertEntry` substitui por
+      id quando existe, senão adiciona (gera id quando ausente).
+    - **Polyfill de `localStorage`:** adicionado a `test/setup.ts` guardado por
+      `if (!window.localStorage)`, seguindo o estilo dos demais polyfills (matchMedia,
+      ResizeObserver etc.). O jsdom normalmente já provê `localStorage`; o polyfill é
+      salvaguarda e não sobrescreve o nativo.
+  - **Sem novas dependências** (só a stack atual) e **sem edição do `package-lock.json`**.
+    Alias `@/lib/planner/...` usado de forma consistente com o tsconfig/vitest.
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, conforme AGENTS.md seção 5). Validação por
+    revisão de código e código correto por construção; o CI (`.github/workflows/ci.yml`) é
+    o gate autoritativo.
+
 - **2026-12-10** — **Removido o override de `postcss` por causa de `EOVERRIDE`; `postcss`
   segue corrigido via dependência direta.** A regeneração do lock
   (`gerar-package-lock.yml`) e o CI abortaram em `npm install --package-lock-only` com
