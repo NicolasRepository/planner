@@ -23,6 +23,26 @@ o **Supabase (Postgres)**; sem elas, cai no **`localStorage`** do navegador
 projeto, rodar a migration SQL e definir as variáveis local e na Vercel) —
 veja o runbook em [`docs/supabase-setup.md`](./docs/supabase-setup.md).
 
+## Autenticação (login único fixo)
+
+O app exige um **login único fixo** (um só usuário/senha) antes de mostrar a
+interface, configurado por três variáveis de ambiente **server-side** (sem
+prefixo `NEXT_PUBLIC_`, portanto fora do bundle do cliente):
+
+- `APP_AUTH_USERNAME` — nome de usuário aceito;
+- `APP_AUTH_PASSWORD_HASH` — hash scrypt da senha (nunca a senha em texto puro;
+  gerado por `npm run gerar-hash-senha`);
+- `APP_AUTH_SECRET` — segredo aleatório forte que assina o cookie de sessão.
+
+Como gerar o hash e o segredo e como definir as variáveis local e na Vercel está
+no runbook [`docs/auth-setup.md`](./docs/auth-setup.md).
+
+> **Limitação de segurança:** o login protege apenas a **interface**, não os
+> dados. O app é client-side e a `NEXT_PUBLIC_SUPABASE_ANON_KEY` vai no bundle;
+> sob o RLS `anon`-permissivo atual, quem tem a URL + a chave anon acessa os
+> dados direto na API do Supabase, contornando a tela de login. Segurança real
+> de dados exigiria Supabase Auth + RLS por usuário (trilha de evolução).
+
 ## Estrutura de pastas
 
 - `app/` — rotas do App Router (`layout.tsx`, `page.tsx`, `globals.css`)

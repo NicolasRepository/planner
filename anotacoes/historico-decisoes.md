@@ -2,6 +2,63 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **FEAT-002: documentação do login único fixo + registro da
+  LIMITAÇÃO DE SEGURANÇA.** Na branch `issue/planner-horas-trabalhadas`,
+  fechamento do lote de login: só Markdown/`.env.example`/registro vivo (NENHUM
+  código de aplicação tocado — a implementação é a FEAT-001, commit `08d650f`).
+  Os nomes das variáveis foram conferidos contra `lib/auth/config.ts` antes de
+  escrever: `APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD_HASH`, `APP_AUTH_SECRET`.
+  - **O que foi feito:**
+    - **`.env.example`:** refinados os comentários pt-BR das três variáveis de
+      login (já adicionadas pela FEAT-001). Deixa explícito que são SERVER-SIDE,
+      SEM prefixo `NEXT_PUBLIC_` (não vão ao bundle do cliente), que NUNCA devem
+      ser commitadas com valor real, que `APP_AUTH_PASSWORD_HASH` é o HASH gerado
+      por `npm run gerar-hash-senha` (nunca a senha em texto puro) e que
+      `APP_AUTH_SECRET` deve ser um valor aleatório forte (com exemplo de
+      geração). Variáveis `NEXT_PUBLIC_SUPABASE_*` preservadas.
+    - **`docs/auth-setup.md` (novo, pt-BR, estilo de `supabase-setup.md`):**
+      modelo de login único fixo; como gerar o hash (`npm run gerar-hash-senha`
+      ou `node scripts/gerar-hash-senha.mjs`, preferindo o modo interativo para
+      não deixar a senha no histórico do shell); como gerar o `APP_AUTH_SECRET`
+      (`node -e "...randomBytes(32).toString('base64')"`); como definir as três
+      variáveis em `.env.local` e na Vercel (Settings → Environment Variables,
+      Production + Preview) + redeploy; e a seção final OBRIGATÓRIA "Implicação de
+      segurança (importante)".
+    - **`README.md`:** nova seção "Autenticação (login único fixo)" apontando
+      para `docs/auth-setup.md`, listando as três variáveis server-side e
+      resumindo a limitação de segurança.
+    - **`anotacoes/stack-e-deploy.md`:** seção "Segurança (fase atual)" passou a
+      registrar o login único fixo e a reforçar a limitação.
+  - **Decisões e racional (herdados da FEAT-001, documentados aqui):** usar a
+    **crypto nativa** (Node `crypto` + Web Crypto) sem adicionar NENHUMA
+    dependência; **HMAC via Web Crypto** (`crypto.subtle`) para assinar/validar o
+    cookie porque o `middleware.ts` roda no **Edge Runtime** (sem o módulo
+    `crypto` do Node); **scrypt** (Node `crypto`) para o hash de senha SOMENTE no
+    route handler (runtime Node), nunca no middleware; cookie de sessão
+    **HttpOnly / Secure / SameSite=lax**; variáveis **server-side sem
+    `NEXT_PUBLIC_`** para não vazar no bundle do cliente.
+  - **Limitação de segurança (documentada, não resolvida):** o login protege só a
+    INTERFACE. O app é client-side e a `NEXT_PUBLIC_SUPABASE_ANON_KEY` vai no
+    bundle; o RLS atual libera o papel `anon`, então quem tem URL + chave anon lê
+    e escreve os dados direto na API do Supabase, **contornando** a tela de login.
+    Segurança real de dados exigiria **Supabase Auth + RLS por usuário** — modelo
+    que o usuário optou por NÃO adotar agora, registrado como trilha de evolução.
+    Esta FEAT **não** altera o RLS nem implementa multiusuário.
+  - **Dependências / lock:** NENHUMA dependência foi adicionada. A FEAT-001 só
+    acrescentou o npm script `gerar-hash-senha` (verificado em `package.json` e no
+    diff do commit `08d650f`); as seções `dependencies`/`devDependencies`/
+    `overrides` ficaram intactas, logo o `package-lock.json` permanece em
+    sincronia e não precisa ser regenerado.
+  - **Validação:** mudança só de docs/registro vivo, então sem
+    build/test/typecheck/lint (e o registro npm segue em 403 nesta janela;
+    AGENTS.md §5). Nomes de variáveis cruzados com `lib/auth/config.ts`. CI
+    (Node 22) é o gate; o gitleaks é a rede de segurança — nenhum segredo real foi
+    introduzido.
+  - **Pendências / a confirmar:** configurar as três env vars
+    (`APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD_HASH`, `APP_AUTH_SECRET`) em
+    Production + Preview na Vercel e redeploy; a feature NÃO altera o RLS, então os
+    dados seguem acessíveis sob a política `anon` até a adoção de Supabase Auth.
+
 - **2026-12-31** — **Correções da revisão semântica v1 da integração Supabase
   (`2026-12-31-210515-review.md`, veredito NEEDS_CHANGES).** Na branch
   `issue/planner-horas-trabalhadas`, atendidos os 5 achados do review (1 bloqueante de
