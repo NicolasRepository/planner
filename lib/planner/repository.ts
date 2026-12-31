@@ -16,10 +16,23 @@ import type {
 /** Chave única usada no localStorage. */
 export const STORAGE_KEY = 'planner:v1';
 
-/** Contrato de persistência do planner. */
+/** Contrato de persistência do planner (síncrono). */
 export interface PlannerRepository {
   load(): PlannerState;
   save(state: PlannerState): void;
+}
+
+/**
+ * Contrato de persistência assíncrono.
+ *
+ * Backends reais (ex.: Supabase) são inerentemente assíncronos. Este contrato
+ * é o que a UI passa a consumir (ver PlannerApp e o factory em
+ * create-repository.ts); o localStorage síncrono é adaptado a ele por
+ * {@link AsyncLocalStoragePlannerRepository}.
+ */
+export interface AsyncPlannerRepository {
+  load(): Promise<PlannerState>;
+  save(state: PlannerState): Promise<void>;
 }
 
 /**
@@ -84,6 +97,32 @@ export class LocalStoragePlannerRepository implements PlannerRepository {
     } catch {
       // Cota excedida / modo privado: no-op silencioso.
     }
+  }
+}
+
+/**
+ * Adaptador fino que faz o localStorage (síncrono) satisfazer o contrato
+ * {@link AsyncPlannerRepository}. Envolve uma
+ * {@link LocalStoragePlannerRepository} e devolve promessas já resolvidas, para
+ * que a UI possa falar sempre com o contrato assíncrono independentemente do
+ * backend escolhido.
+ */
+export class AsyncLocalStoragePlannerRepository
+  implements AsyncPlannerRepository
+{
+  private readonly inner: LocalStoragePlannerRepository;
+
+  constructor(inner: LocalStoragePlannerRepository = new LocalStoragePlannerRepository()) {
+    this.inner = inner;
+  }
+
+  load(): Promise<PlannerState> {
+    return Promise.resolve(this.inner.load());
+  }
+
+  save(state: PlannerState): Promise<void> {
+    this.inner.save(state);
+    return Promise.resolve();
   }
 }
 

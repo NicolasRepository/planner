@@ -14,9 +14,9 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { buildHeatmapWeeks, toDayKey } from '@/lib/planner/date';
+import { createPlannerRepository } from '@/lib/planner/create-repository';
 import {
-  LocalStoragePlannerRepository,
-  type PlannerRepository,
+  type AsyncPlannerRepository,
   addCategory,
   createDefaultState,
   removeCategory,
@@ -27,10 +27,12 @@ import type { PaletteColor, PlannerState, TimeEntry } from '@/lib/planner/types'
 
 export interface PlannerAppProps {
   /**
-   * Repositório de persistência. Injetável para testes; por padrão usa o
-   * localStorage. A UI nunca fala direto com o storage, só com esta interface.
+   * Repositório de persistência (assíncrono). Injetável para testes; por padrão
+   * é escolhido por {@link createPlannerRepository} conforme o ambiente
+   * (Supabase quando configurado, senão localStorage). A UI nunca fala direto
+   * com o storage, só com esta interface.
    */
-  repository?: PlannerRepository;
+  repository?: AsyncPlannerRepository;
   /** Número de colunas-semana do heatmap. Padrão: 53 (um ano). */
   weeks?: number;
 }
@@ -46,9 +48,9 @@ export interface PlannerAppProps {
  */
 export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
   // Instância estável do repositório padrão quando nenhum é injetado.
-  const repoRef = React.useRef<PlannerRepository | null>(repository ?? null);
+  const repoRef = React.useRef<AsyncPlannerRepository | null>(repository ?? null);
   if (repoRef.current === null) {
-    repoRef.current = new LocalStoragePlannerRepository();
+    repoRef.current = createPlannerRepository();
   }
   // Mantém o repositório sincronizado quando a prop muda (ex.: em testes).
   React.useEffect(() => {
@@ -65,17 +67,33 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
 
   // Carrega do repositório apenas no cliente, após a primeira montagem, para
   // que o HTML do servidor e o da primeira renderização do cliente coincidam.
+  // O contrato é assíncrono (Supabase/localStorage), então aguardamos o load e
+  // protegemos contra setState após desmontar com uma flag `cancelled`.
   React.useEffect(() => {
+    let cancelled = false;
     const repo = repoRef.current;
-    if (repo) setState(repo.load());
-    setMounted(true);
+    async function carregar() {
+      if (repo) {
+        const carregado = await repo.load();
+        if (!cancelled) setState(carregado);
+      }
+      if (!cancelled) setMounted(true);
+    }
+    void carregar();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Persiste a cada mudança de estado, mas só depois de montado (não queremos
-  // sobrescrever o storage com o estado padrão antes de ter carregado).
+  // sobrescrever o storage com o estado padrão antes de ter carregado). O save
+  // é assíncrono: não bloqueamos a UI (fire-and-forget) e logamos eventuais
+  // falhas. O repositório já não lança para a UI, mas o .catch é defesa extra.
   React.useEffect(() => {
     if (!mounted) return;
-    repoRef.current?.save(state);
+    void Promise.resolve(repoRef.current?.save(state)).catch((error) => {
+      console.error('[PlannerApp] falha ao salvar o estado:', error);
+    });
   }, [state, mounted]);
 
   // Se a categoria filtrada foi removida, volta para "Todas".

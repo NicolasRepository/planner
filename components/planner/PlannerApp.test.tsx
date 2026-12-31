@@ -6,7 +6,7 @@ import { PlannerApp } from '@/components/planner/PlannerApp';
 import { renderWithProviders } from '@/test/helpers';
 import { toDayKey } from '@/lib/planner/date';
 import {
-  LocalStoragePlannerRepository,
+  AsyncLocalStoragePlannerRepository,
   STORAGE_KEY,
 } from '@/lib/planner/repository';
 
@@ -32,10 +32,10 @@ describe('PlannerApp (integração)', () => {
 
   it('adicionar categoria e registrar horas atualiza o resumo e o heatmap', async () => {
     const user = userEvent.setup();
-    const repository = new LocalStoragePlannerRepository();
+    const repository = new AsyncLocalStoragePlannerRepository();
     renderWithProviders(<PlannerApp repository={repository} />);
 
-    // Espera o container montar e sair do esqueleto.
+    // Espera o container montar (load assíncrono resolve) e sair do esqueleto.
     await waitFor(() =>
       expect(screen.getByText('Registrar horas')).toBeInTheDocument(),
     );
@@ -85,7 +85,7 @@ describe('PlannerApp (integração)', () => {
 
   it('aplicar um filtro de atividade restringe o resumo à categoria escolhida', async () => {
     const user = userEvent.setup();
-    const repository = new LocalStoragePlannerRepository();
+    const repository = new AsyncLocalStoragePlannerRepository();
     renderWithProviders(<PlannerApp repository={repository} />);
 
     await waitFor(() =>
