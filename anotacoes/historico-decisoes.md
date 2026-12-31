@@ -2,6 +2,182 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correções da revisão semântica v1 da integração Supabase
+  (`2026-12-31-210515-review.md`, veredito NEEDS_CHANGES).** Na branch
+  `issue/planner-horas-trabalhadas`, atendidos os 5 achados do review (1 bloqueante de
+  perda de dados + 4 relacionados). Só código de aplicação e testes mudaram; o schema SQL
+  e os docs da FEAT-002 ficaram intactos.
+  - **BLOQUEANTE — load falho não pode mais sobrescrever o backend (risco real de perda
+    de dados).** Antes, `SupabasePlannerRepository.load()` engolia QUALQUER erro e devolvia
+    `createDefaultState()` (as 2 categorias semeadas), indistinguível de um backend
+    genuinamente vazio. O `PlannerApp` adotava isso como estado vivo, marcava `mounted` e o
+    efeito de persistência gravava de volta — fazendo upsert dos 2 padrões e delete-missing
+    de TODAS as linhas reais. Em `localStorage` o estrago era local; num backend Supabase
+    durável/compartilhado, um único erro transitório de leitura APAGAVA os dados reais.
+    - **Correção (contrato):** `AsyncPlannerRepository.load()` agora devolve um tipo
+      discriminado `PlannerLoadResult = { ok: true; state } | { ok: false; state }`
+      (em `lib/planner/repository.ts`), em vez de um `PlannerState` cru. Mantém a garantia
+      de NUNCA lançar para a UI (prevencao-de-erros.md), mas separa "vazio/OK" de "falha".
+    - `SupabasePlannerRepository.load()`: sucesso -> `{ ok: true, state }` (inclusive quando
+      o backend está vazio); erro -> loga o erro bruto no servidor e devolve
+      `{ ok: false, state: createDefaultState() }` (o `state` acompanha só para render
+      seguro, mas `ok: false` diz "não grave isto de volta").
+    - `AsyncLocalStoragePlannerRepository.load()`: sempre `{ ok: true, state }` (o
+      localStorage não lança e o blast radius é o navegador local).
+    - **`PlannerApp.tsx`:** nova flag `persistEnabled`, ligada SÓ após um load bem-sucedido;
+      o efeito de save só dispara com `persistEnabled`. Em load falho, a sessão fica
+      efetivamente SOMENTE-LEITURA, mostra um aviso NÃO bloqueante (`role="alert"`, pt-BR) e
+      não grava nada por cima do backend. O esqueleto/`mounted` e a SSR-safety foram
+      preservados (o `mounted` vira true após o load em qualquer caso).
+  - **Issues 4 e 5 (ramo "apaga tudo" e "save sempre deleta") — resolvidos pelo mesmo
+    portão:** como o `save()` agora só roda depois de um load REAL bem-sucedido, o ramo
+    `deleteMissing` com `keepIds` vazio (apaga tudo) só acontece a partir de uma ação
+    genuína do usuário ("removi tudo"), nunca do fallback de erro.
+  - **Issue 2 (save não-atômico / falha silenciosa):** mantida a ordem SEGURA
+    write-before-delete (upserts das duas tabelas ANTES de qualquer delete; apaga
+    `time_entries` antes de `categories`), agora documentada em comentário — uma falha no
+    meio nunca apaga antes de inserir o substituto. O `save()` agora RE-LANÇA após logar
+    (antes engolia o erro), e o `PlannerApp` captura no `.catch` do efeito e acende o mesmo
+    aviso. Decisão: transação/RPC única no banco ficou FORA DE ESCOPO (exigiria função
+    server-side e não é necessária para limitar o risco); o resíduo (dois round-trips não
+    são um replace-all atômico) está documentado como limitação conhecida e trilha de
+    evolução.
+  - **Issue 3 (filtro delete-missing nunca exercitado):** o stub em memória do
+    `SupabaseClient` agora CAPTURA os argumentos de `.delete().not(column, operator, value)`.
+    Novos testes afirmam o filtro exato do ramo `in (...)` (valores `'(e1)'` e `'(c1,c2)'`)
+    E do ramo "apaga tudo" com `keepIds` vazio (`.not('id','is',null)`).
+  - **Testes adicionais (sem rede):** em `PlannerApp.test.tsx`, um `FailingLoadRepository`
+    (load -> `{ ok: false }`) prova que NENHUM `save()` é chamado após load falho, mesmo
+    depois de o usuário interagir, e que o banner de aviso aparece. Em
+    `supabase-repository.test.ts`, `load()` passou a ser verificado pela nova forma `ok`
+    (sucesso com dados, sucesso vazio, falha), e o teste de erro no `save()` agora espera
+    REJEIÇÃO (o repositório re-lança).
+  - **Arquivos:** `lib/planner/repository.ts`, `lib/planner/supabase-repository.ts`,
+    `components/planner/PlannerApp.tsx`, `lib/planner/supabase-repository.test.ts`,
+    `components/planner/PlannerApp.test.tsx`. Nenhuma mudança em SQL/docs (FEAT-002 intacta).
+  - **Validação:** não rodável localmente (registro npm 403, AGENTS.md §5); revisão de
+    código + correto por construção; CI (Node 22) é o gate. Atenção mantida ao
+    `no-empty-interface` do `next lint` — `PlannerLoadResult` é um `type` (união), não
+    interface.
+  - **Pendências:** replace-all do `save()` segue não-atômico por design (dois round-trips;
+    RPC transacional é a evolução); sem auth ainda (dados públicos sob a política anon).
+
+- **2026-12-31** — **FEAT-002: schema SQL versionado (tabelas + índices + RLS) e runbook
+  manual de setup do Supabase.** Na branch `issue/planner-horas-trabalhadas`, fechamento do
+  lote Supabase: só SQL, Markdown e registro vivo (NENHUM código de aplicação tocado). O
+  schema casa exatamente com o contrato de colunas que a FEAT-001 já mapeia em
+  `lib/planner/supabase-repository.ts`.
+  - **Visão geral do lote Supabase (FEAT-001 + FEAT-002):** persistência continua atrás da
+    interface `PlannerRepository`; a FEAT-001 criou o contrato ASSÍNCRONO
+    (`AsyncPlannerRepository`), o `SupabasePlannerRepository`, o cliente
+    `lib/supabase/client.ts` e a FÁBRICA `createPlannerRepository()` que faz AUTO-SELEÇÃO
+    (env presente -> Supabase; ausente -> `localStorage`). A FEAT-002 entrega a parte que o
+    usuário aplica manualmente.
+  - **`supabase/migrations/0001_init_planner.sql` (novo):**
+    - `categories (id uuid pk default gen_random_uuid(), name text not null, color text not
+      null check (color in ('blue','green','orange','purple','red','teal')))` — o CHECK bate
+      com `COLOR_KEYS` em `lib/planner/types.ts`.
+    - `time_entries (id uuid pk default gen_random_uuid(), category_id uuid not null
+      references categories(id) ON DELETE CASCADE, day date not null, hours numeric not null
+      check (hours >= 0), note text)`. A coluna de data é `day` (o domínio `TimeEntry.date`
+      mapeia para `day`, NÃO `date`), como já fixado pelos mapeadores da FEAT-001.
+    - Índices `time_entries_category_id_idx` e `time_entries_day_idx` para as consultas de
+      agregação/heatmap.
+    - **ON DELETE CASCADE** espelha a cascata de `removeCategory` no domínio e a estratégia
+      de delete do `save()` do repositório.
+  - **Decisão de RLS (chave):** `enable row level security` nas DUAS tabelas + políticas
+    EXPLÍCITAS por operação (select/insert/update/delete), seguindo
+    `docs/prevencao-de-erros.md` (nunca confiar só no GRANT; o RLS é que restringe). Como a
+    fase é SINGLE-USER, client-side, usa a chave ANON e NÃO tem auth, as políticas liberam
+    tudo para o papel `anon`. Implicação documentada em comentário SQL e no runbook: os
+    dados ficam EFETIVAMENTE PÚBLICOS (quem tem URL + chave anon lê/escreve). Incluída, toda
+    COMENTADA, a variante por usuário (coluna `user_id uuid default auth.uid()` + políticas
+    `using (auth.uid() = user_id)` para `authenticated`) como trilha de evolução quando
+    houver Supabase Auth. NÃO foi implementado fluxo de login (fora de escopo desta fase).
+  - **`docs/supabase-setup.md` (novo, pt-BR):** runbook numerado que o usuário segue sozinho
+    — (1) criar projeto e copiar Project URL + anon public key; (2) rodar a migration no SQL
+    Editor e CONFIRMAR que salvou/rodou (conteúdo colado em painel pode falhar em silêncio);
+    (3) copiar `.env.example` -> `.env.local` e preencher as duas `NEXT_PUBLIC_SUPABASE_*`;
+    (4) na Vercel, adicionar as mesmas variáveis em Production + Preview e redeploy; (5)
+    explicação da auto-seleção (env presente -> Supabase; ausente -> localStorage) e
+    reafirmação da implicação de segurança RLS/anon com ponteiro para a variante por
+    usuário. Sem credenciais reais.
+  - **`README.md`:** nova seção "Persistência / Supabase" resumindo a auto-seleção e que o
+    setup é manual, com link para `docs/supabase-setup.md`.
+  - **`anotacoes/stack-e-deploy.md`:** "Alvo de deploy" agora registra Vercel (deploy) +
+    Supabase/Postgres (backend por `NEXT_PUBLIC_SUPABASE_*`) com fallback `localStorage`,
+    como entendimento atual.
+  - **Validação:** SQL NÃO roda nesta sandbox (sem banco) — verificação por REVISÃO, cruzando
+    nomes/tipos de coluna com `lib/planner/supabase-repository.ts` e `types.ts`; o usuário
+    roda a migration manualmente. Mudança só de SQL/Markdown/registro vivo, então sem
+    build/test/typecheck/lint (e o registro npm segue em 403 nesta janela; o CI, Node 22, é
+    o gate). Lembrete herdado da FEAT-001: adicionar `@supabase/supabase-js` dessincroniza o
+    `package-lock.json`, que precisa ser regenerado num runner (`gerar-package-lock.yml`).
+  - **Pendências:** sem autenticação ainda — sob a política `anon`-permissiva os dados são
+    públicos (mitigação = adotar a variante por usuário comentada na migration quando houver
+    Auth); edição/remoção de lançamentos individuais pela UI ainda não exposta.
+
+- **2026-12-31** — **FEAT-001: Supabase como backend selecionável atrás da abstração
+  `PlannerRepository` (ponte síncrono -> assíncrono + auto-seleção).** Na branch
+  `issue/planner-horas-trabalhadas`, implementado todo o código de aplicação/config/testes
+  da integração Supabase (o schema SQL e o runbook de setup são a FEAT-002).
+  - **`lib/supabase/client.ts`:** lê `NEXT_PUBLIC_SUPABASE_URL` e
+    `NEXT_PUBLIC_SUPABASE_ANON_KEY` de `process.env` (SEM credenciais hard-coded). Exporta
+    `hasSupabaseEnv()` (true só quando AMBAS presentes e não-vazias após trim) e
+    `getSupabaseBrowserClient()` (singleton PREGUIÇOSO via `createClient`; lança Error pt-BR
+    claro se faltar config, para falhar alto em vez de criar cliente inválido).
+  - **Contrato assíncrono em `lib/planner/repository.ts`:** adicionada a interface
+    `AsyncPlannerRepository { load(): Promise<PlannerState>; save(state): Promise<void> }`
+    e a classe `AsyncLocalStoragePlannerRepository` (adaptador fino que envolve a
+    `LocalStoragePlannerRepository` e devolve `Promise.resolve(...)`). A `PlannerRepository`
+    síncrona, `STORAGE_KEY`, `createDefaultState` e os helpers imutáveis foram MANTIDOS sem
+    renomear (retrocompatibilidade).
+  - **`lib/planner/supabase-repository.ts`:** `SupabasePlannerRepository implements
+    AsyncPlannerRepository`. Cliente INJETÁVEL no construtor (default
+    `getSupabaseBrowserClient()`) para que os testes passem um stub em memória — nenhum
+    import real de `@supabase/supabase-js` em runtime de teste. `load()` seleciona
+    `categories` e `time_entries`, mapeia snake_case -> domínio e, em qualquer erro, loga o
+    erro BRUTO no console e cai em `createDefaultState()` (NUNCA lança para a UI, conforme
+    `docs/prevencao-de-erros.md`). `save()` faz upsert das linhas presentes e apaga as
+    removidas do estado. Helpers puros exportados para teste:
+    `rowToCategory`/`categoryToRow`/`rowToEntry`/`entryToRow`. Nomes de coluna fixados
+    (devem bater com a SQL da FEAT-002): `categories(id, name, color)` e
+    `time_entries(id, category_id, day, hours, note)`. A chave de dia `YYYY-MM-DD` é usada
+    como está (coluna `day`), sem reconverter por Date/UTC.
+  - **`lib/planner/create-repository.ts`:** `createPlannerRepository()` devolve
+    `SupabasePlannerRepository` quando `hasSupabaseEnv()` é true, senão
+    `AsyncLocalStoragePlannerRepository` (env presente -> Supabase; ausente -> localStorage).
+  - **`components/planner/PlannerApp.tsx`:** prop passou a `AsyncPlannerRepository` (default
+    via `createPlannerRepository()` em vez de `new LocalStoragePlannerRepository()`). O
+    efeito de montagem agora AGUARDA `repo.load()` com flag `cancelled` (guarda contra
+    setState após desmontar); o efeito de persistência trata a Promise de `save()` como
+    fire-and-forget com `.catch` que loga. Esqueleto/`mounted`, filtro e fiação preservados.
+  - **`.env.example`** (raiz): só os NOMES das duas variáveis (valores vazios) + comentário
+    pt-BR. Nenhum `.env`/`.env.local` real criado; `.gitignore` já ignora `.env*`.
+  - **Testes co-locados, sem rede:** `lib/supabase/client.test.ts` (hasSupabaseEnv true/false
+    alternando `process.env`, salvando/restaurando); `lib/planner/create-repository.test.ts`
+    (factory por presença de env, com `vi.mock('@/lib/supabase/client')` para não criar
+    cliente real); `lib/planner/supabase-repository.test.ts` (round-trip dos helpers incl.
+    `category_id`<->`categoryId` e nota opcional + `load`/`save` com STUB em memória do
+    `SupabaseClient`, incluindo o fallback erro -> `createDefaultState()`). O
+    `PlannerApp.test.tsx` passou a injetar `AsyncLocalStoragePlannerRepository` (os `waitFor`
+    já cobrem o load assíncrono).
+  - **Dependência:** `@supabase/supabase-js` adicionado em `dependencies` (`^2.45.0`);
+    `overrides` intactos; `package-lock.json` NÃO editado à mão (CI cai de `npm ci` para
+    `npm install` nesta janela; o orquestrador regenera o lock via
+    `gerar-package-lock.yml`).
+  - **Build sem env:** com as variáveis ausentes, o factory devolve o caminho localStorage e
+    `getSupabaseBrowserClient()` não é chamado, então `next build` não quebra — não é preciso
+    dummy `NEXT_PUBLIC_*` no `ci.yml`.
+  - **Não validado localmente (403):** sem `npm`/`vitest`/`typecheck`/`lint`/`build` nesta
+    sandbox (registro npm indisponível, AGENTS.md §5). Validação por revisão + código correto
+    por construção; CI (`.github/workflows/ci.yml`, Node 22) é o gate.
+  - **Pendências (para a FEAT-002 e além):** schema SQL versionado + RLS e o runbook de setup
+    manual (criar projeto, rodar migration, setar env na Vercel/local) ficam na FEAT-002; sem
+    auth ainda (sob a política anon-permissiva os dados são efetivamente públicos — decisão a
+    documentar na FEAT-002). Esta FEAT atende o pedido de steering sobre "integração do banco
+    Vercel + Supabase": agora é um lote planejado e em execução.
+
 - **2026-12-31** — **Correção de 3 asserções ambíguas em testes do planner (sem tocar em produção).**
   Na branch `issue/planner-horas-trabalhadas`, o `vitest` acusava 3 falhas por
   `getByText` encontrando múltiplos elementos. A causa eram as próprias asserções, não a

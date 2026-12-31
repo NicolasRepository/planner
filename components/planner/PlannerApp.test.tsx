@@ -6,9 +6,13 @@ import { PlannerApp } from '@/components/planner/PlannerApp';
 import { renderWithProviders } from '@/test/helpers';
 import { toDayKey } from '@/lib/planner/date';
 import {
-  LocalStoragePlannerRepository,
+  AsyncLocalStoragePlannerRepository,
   STORAGE_KEY,
+  createDefaultState,
+  type AsyncPlannerRepository,
+  type PlannerLoadResult,
 } from '@/lib/planner/repository';
+import type { PlannerState } from '@/lib/planner/types';
 
 // Estes testes exercitam o caminho real de wiring + agregação do container:
 // adicionar categoria -> registrar horas -> ver o total do resumo e a célula do
@@ -32,10 +36,10 @@ describe('PlannerApp (integração)', () => {
 
   it('adicionar categoria e registrar horas atualiza o resumo e o heatmap', async () => {
     const user = userEvent.setup();
-    const repository = new LocalStoragePlannerRepository();
+    const repository = new AsyncLocalStoragePlannerRepository();
     renderWithProviders(<PlannerApp repository={repository} />);
 
-    // Espera o container montar e sair do esqueleto.
+    // Espera o container montar (load assíncrono resolve) e sair do esqueleto.
     await waitFor(() =>
       expect(screen.getByText('Registrar horas')).toBeInTheDocument(),
     );
@@ -85,7 +89,7 @@ describe('PlannerApp (integração)', () => {
 
   it('aplicar um filtro de atividade restringe o resumo à categoria escolhida', async () => {
     const user = userEvent.setup();
-    const repository = new LocalStoragePlannerRepository();
+    const repository = new AsyncLocalStoragePlannerRepository();
     renderWithProviders(<PlannerApp repository={repository} />);
 
     await waitFor(() =>
@@ -126,5 +130,73 @@ describe('PlannerApp (integração)', () => {
     // Volta para "Todas": 7h de novo.
     await user.selectOptions(screen.getByLabelText('Atividade'), 'Todas');
     await waitFor(() => expect(getResumoTotal()).toContain('7h'));
+  });
+});
+
+// Garante que uma FALHA de load NUNCA dispara um save destrutivo. Este é o
+// cenário de perda de dados do review v1: um backend durável que erra na
+// leitura não pode ser sobrescrito pelo estado padrão semeado.
+describe('PlannerApp (load falho não grava por cima do backend)', () => {
+  /**
+   * Repositório falso que SINALIZA falha no load (ok: false) e registra se
+   * save() foi chamado. Não faz rede; satisfaz AsyncPlannerRepository.
+   */
+  class FailingLoadRepository implements AsyncPlannerRepository {
+    public saveCalls: PlannerState[] = [];
+
+    load(): Promise<PlannerLoadResult> {
+      // Estado seguro só para render; ok: false = "não grave isto de volta".
+      return Promise.resolve({ ok: false, state: createDefaultState() });
+    }
+
+    save(state: PlannerState): Promise<void> {
+      this.saveCalls.push(state);
+      return Promise.resolve();
+    }
+  }
+
+  it('não chama save() quando o load falhou e mostra um aviso não bloqueante', async () => {
+    const repository = new FailingLoadRepository();
+    renderWithProviders(<PlannerApp repository={repository} />);
+
+    // A UI ainda monta e sai do esqueleto (estado seguro para render).
+    await waitFor(() =>
+      expect(screen.getByText('Registrar horas')).toBeInTheDocument(),
+    );
+
+    // Avisa, sem bloquear, que a sincronização falhou.
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /não foi possível sincronizar/i,
+    );
+
+    // Crítico: NENHUM save foi disparado — o backend não é sobrescrito pelo
+    // estado padrão (sessão efetivamente somente-leitura após load falho).
+    expect(repository.saveCalls).toEqual([]);
+  });
+
+  it('não grava nem mesmo após o usuário interagir, enquanto o load está falho', async () => {
+    const user = userEvent.setup();
+    const repository = new FailingLoadRepository();
+    renderWithProviders(<PlannerApp repository={repository} />);
+
+    await waitFor(() =>
+      expect(screen.getByText('Registrar horas')).toBeInTheDocument(),
+    );
+
+    // O usuário adiciona uma categoria; o estado em memória muda, mas como o
+    // load falhou a persistência fica desabilitada e nada é gravado.
+    await user.type(
+      screen.getByLabelText('Nome da categoria'),
+      'Leitura técnica',
+    );
+    await user.click(screen.getByRole('button', { name: 'Adicionar' }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Excluir Leitura técnica' }),
+      ).toBeInTheDocument(),
+    );
+
+    expect(repository.saveCalls).toEqual([]);
   });
 });
