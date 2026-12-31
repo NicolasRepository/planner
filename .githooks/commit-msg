@@ -8,8 +8,8 @@
 # Substitua os placeholders abaixo pela identidade de commit do SEU projeto
 # antes que este hook faça algo útil. Enquanto estiverem como <SEU_NOME>/<SEU_EMAIL>
 # o hook vai barrar qualquer commit cuja identidade não seja exatamente esses textos.
-esperado_nome="<SEU_NOME>"
-esperado_email="<SEU_EMAIL>"
+esperado_nome="NicolasRepository"
+esperado_email="nicolasalmeidafaria@gmail.com"
 # ======================
 
 nome="$(git config user.name)"
