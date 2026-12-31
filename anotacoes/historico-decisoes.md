@@ -2,6 +2,51 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-10** — **FEAT-002: componentes de UI do planner em `components/planner/`
+  + primitivos shadcn em `components/ui/` + `lib/planner/palette.ts`.** Criados na branch
+  `issue/planner-horas-trabalhadas` os componentes apresentacionais/interativos sobre a
+  camada de domínio da FEAT-001, com testes Vitest co-locados em pt-BR.
+  - **Primitivos novos (`components/ui/`, padrão do `button.tsx`):** `input.tsx`,
+    `label.tsx` (cva + `labelVariants`), `select.tsx` (`<select>` nativo estilizado — NÃO
+    usa `@radix-ui/react-select`, que não está instalado), `card.tsx` (Card/CardHeader/
+    CardTitle/CardDescription/CardContent/CardFooter). Cada um com `*.test.tsx`.
+  - **`lib/planner/palette.ts`:** mapeia `PaletteColor` -> classe de swatch
+    (`bg-<cor>-500`) e uma escala de 5 níveis de intensidade (0..4) por cor para o
+    heatmap, mais uma escala neutra (emerald) para a visão sem filtro. `swatchClass` e
+    `intensityClass(color|null, level)`. Classes são literais estáticas (detectáveis pelo
+    scanner do Tailwind); nível 0 = `bg-muted`.
+  - **`components/planner/`:** `Heatmap.tsx` (apresentacional, grade estilo GitHub via
+    `buildHeatmapWeeks`/`hoursByDay`/`intensityLevel`; `title`+`aria-label` por dia com
+    data pt-BR, horas e detalhamento por categoria via `hoursByCategoryForDay` quando sem
+    filtro; rótulos de mês no topo e Seg/Qua/Sex à esquerda; container com overflow-x para
+    não travar scroll no mobile), `CategoryManager.tsx` ('use client'; adicionar com cor,
+    renomear inline, excluir com passo de CONFIRMAÇÃO — exclusão também apaga lançamentos;
+    validação de nome vazio com `role="alert"`), `EntryForm.tsx` ('use client'; data
+    type='date' default hoje via `toDayKey`, categoria `<select>`, horas number step=0.25
+    min=0 inputMode='decimal', nota opcional; valida horas>0 e categoria; protege contra
+    duplo clique via `submitting`; `role="status"` de sucesso), `ActivityFilter.tsx`
+    ('use client'; `<select>` "Todas" => null ou id da categoria), `Summary.tsx`
+    (apresentacional; total via `totalHours` + detalhamento por categoria com swatch,
+    respeitando o filtro). Cada um com `*.test.tsx` (@testing-library/react + user-event,
+    `renderWithProviders`).
+  - **Decisões e racional:**
+    - **Componentes puros de dados + callbacks:** nenhum toca repositório/localStorage; a
+      fiação com persistência fica para a FEAT-003. Interativos marcados `'use client'`;
+      `Heatmap` e `Summary` são apresentacionais (sem `'use client'`).
+    - **`<select>` nativo** em vez de `@radix-ui/react-select` (não instalado) — mantém
+      acessibilidade sem nova dependência.
+    - **Interfaces vazias viraram `type`** em `input.tsx`/`select.tsx` para não acionar
+      `no-empty-interface` do `next lint`.
+    - **Datas:** formatação de dia no tooltip derivada da própria chave `YYYY-MM-DD`
+      (split), sem reconverter via `Date`/UTC; horas formatadas com `toLocaleString('pt-BR')`.
+  - **Sem novas dependências** (só a stack atual: `@radix-ui/react-slot`, `cva`, `clsx`,
+    `tailwind-merge`, `lucide-react`) e **sem edição do `package-lock.json`**. `globals.css`
+    e `tailwind.config.ts` não precisaram mudar (paleta usa classes de cor padrão do
+    Tailwind).
+  - **Não validado localmente (403):** não rodei `npm`/`vitest`/`typecheck`/`lint`/`build`
+    nesta sandbox (registro npm indisponível, AGENTS.md seção 5). Validação por revisão e
+    código correto por construção; o CI (`.github/workflows/ci.yml`) é o gate autoritativo.
+
 - **2026-12-10** — **FEAT-001: camada de domínio + persistência do planner em
   `lib/planner/` (sem UI).** Criados na branch `issue/planner-horas-trabalhadas` os
   módulos puros e a persistência client-side, com testes Vitest co-locados em pt-BR.
