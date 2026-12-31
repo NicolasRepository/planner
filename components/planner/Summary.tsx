@@ -6,7 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { totalHours } from '@/lib/planner/aggregate';
+import { totalHoursInRange } from '@/lib/planner/aggregate';
 import { swatchClass } from '@/lib/planner/palette';
 import type { Category, TimeEntry } from '@/lib/planner/types';
 import { cn } from '@/lib/utils';
@@ -14,6 +14,12 @@ import { cn } from '@/lib/utils';
 export interface SummaryProps {
   entries: TimeEntry[];
   categories: Category[];
+  /**
+   * Chaves de dia 'YYYY-MM-DD' da janela renderizada (as mesmas do heatmap).
+   * O resumo soma apenas lançamentos cujos dias estão aqui, para que o texto
+   * "do período" seja fiel ao que está visível.
+   */
+  dayKeys: Iterable<string>;
   /** Categoria ativa no filtro, ou null para "Todas". */
   categoryId?: string | null;
 }
@@ -26,12 +32,30 @@ function formatHoras(hours: number): string {
 
 /**
  * Resumo do período visível (respeita o filtro ativo): total de horas e
- * detalhamento por categoria com a cor de cada uma. Pura/presentacional.
+ * detalhamento por categoria com a cor de cada uma. Soma apenas os lançamentos
+ * dentro da janela (`dayKeys`) renderizada pelo heatmap, para que o resumo e o
+ * heatmap sempre concordem. Pura/presentacional.
  */
-export function Summary({ entries, categories, categoryId = null }: SummaryProps) {
+export function Summary({
+  entries,
+  categories,
+  dayKeys,
+  categoryId = null,
+}: SummaryProps) {
+  // Normaliza a janela para um Set estável, usado por todos os cálculos abaixo.
+  const windowKeys = React.useMemo(
+    () => (dayKeys instanceof Set ? dayKeys : new Set(dayKeys)),
+    [dayKeys]
+  );
+
   const total = React.useMemo(
-    () => totalHours(entries, categoryId ? { categoryId } : undefined),
-    [entries, categoryId]
+    () =>
+      totalHoursInRange(
+        entries,
+        windowKeys,
+        categoryId ? { categoryId } : undefined
+      ),
+    [entries, windowKeys, categoryId]
   );
 
   // Detalhamento por categoria (respeitando o filtro: se houver, só ela).
@@ -42,15 +66,17 @@ export function Summary({ entries, categories, categoryId = null }: SummaryProps
     return visibleCategories
       .map((category) => ({
         category,
-        hours: totalHours(entries, { categoryId: category.id }),
+        hours: totalHoursInRange(entries, windowKeys, {
+          categoryId: category.id,
+        }),
       }))
       .filter((row) => row.hours > 0);
-  }, [entries, categories, categoryId]);
+  }, [entries, categories, windowKeys, categoryId]);
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Resumo</CardTitle>
+        <CardTitle>Resumo do período</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <div>

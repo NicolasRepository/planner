@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { toDayKey } from '@/lib/planner/date';
+import { buildHeatmapWeeks, toDayKey } from '@/lib/planner/date';
 import {
   LocalStoragePlannerRepository,
   type PlannerRepository,
@@ -90,6 +90,19 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
 
   const endKey = React.useMemo(() => toDayKey(new Date()), []);
 
+  // Janela renderizada pelo heatmap (as mesmas colunas/dias). Compartilhada com
+  // o Summary para que o "Resumo do período" some exatamente o que o heatmap
+  // mostra, sem lançamentos fora da janela.
+  const windowDayKeys = React.useMemo(() => {
+    const keys = new Set<string>();
+    for (const column of buildHeatmapWeeks(endKey, weeks)) {
+      for (const dayKey of column) {
+        if (dayKey !== '') keys.add(dayKey);
+      }
+    }
+    return keys;
+  }, [endKey, weeks]);
+
   const handleAddCategory = React.useCallback(
     (name: string, color: PaletteColor) => {
       setState((prev) => addCategory(prev, name, color));
@@ -157,6 +170,7 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
         <Summary
           entries={state.entries}
           categories={state.categories}
+          dayKeys={windowDayKeys}
           categoryId={filterCategoryId}
         />
       </div>

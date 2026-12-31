@@ -14,10 +14,18 @@ const entries: TimeEntry[] = [
   { id: 'e2', categoryId: 'c2', date: '2024-01-04', hours: 1.5 },
 ];
 
+// Janela que cobre os dois dias dos lançamentos acima.
+const windowKeys = ['2024-01-03', '2024-01-04'];
+
 describe('Summary', () => {
   it('mostra o total geral e o detalhamento por categoria', () => {
     renderWithProviders(
-      <Summary entries={entries} categories={categories} categoryId={null} />
+      <Summary
+        entries={entries}
+        categories={categories}
+        dayKeys={windowKeys}
+        categoryId={null}
+      />
     );
     expect(screen.getByText('3,5h')).toBeInTheDocument();
     expect(screen.getByText('Estudos')).toBeInTheDocument();
@@ -26,9 +34,46 @@ describe('Summary', () => {
 
   it('respeita o filtro por categoria', () => {
     renderWithProviders(
-      <Summary entries={entries} categories={categories} categoryId="c1" />
+      <Summary
+        entries={entries}
+        categories={categories}
+        dayKeys={windowKeys}
+        categoryId="c1"
+      />
     );
     expect(screen.getByText('2h')).toBeInTheDocument();
     expect(screen.queryByText('Projeto')).not.toBeInTheDocument();
+  });
+
+  it('soma apenas os lançamentos dentro da janela informada', () => {
+    // Janela só com o dia 03/01 (2h de Estudos); o lançamento de 04/01 (1,5h de
+    // Projeto) fica fora e NÃO deve entrar no total nem no detalhamento.
+    renderWithProviders(
+      <Summary
+        entries={entries}
+        categories={categories}
+        dayKeys={['2024-01-03']}
+        categoryId={null}
+      />
+    );
+    expect(screen.getByText('2h')).toBeInTheDocument();
+    expect(screen.queryByText('3,5h')).not.toBeInTheDocument();
+    expect(screen.getByText('Estudos')).toBeInTheDocument();
+    expect(screen.queryByText('Projeto')).not.toBeInTheDocument();
+  });
+
+  it('mostra o estado vazio quando não há horas na janela', () => {
+    renderWithProviders(
+      <Summary
+        entries={entries}
+        categories={categories}
+        dayKeys={['2030-01-01']}
+        categoryId={null}
+      />
+    );
+    expect(screen.getByText('0h')).toBeInTheDocument();
+    expect(
+      screen.getByText('Nenhuma hora registrada no período.')
+    ).toBeInTheDocument();
   });
 });
