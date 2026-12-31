@@ -2,6 +2,28 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Fix de revisão: cookie de sessão com `secure` condicional ao
+  ambiente.** Na branch `issue/planner-horas-trabalhadas`, correção de achado
+  não bloqueante do login único fixo. Antes, o cookie de sessão era emitido com
+  `secure: true` incondicional em dois pontos, o que inviabilizava o login em
+  desenvolvimento local (HTTP puro, ex.: `localhost`), já que o navegador não
+  envia cookie `Secure` por HTTP.
+  - **O que mudou:** `secure` passou a ser `process.env.NODE_ENV === 'production'`
+    (true em produção/HTTPS na Vercel, false fora disso) em
+    `app/api/auth/login/route.ts` (emissão do cookie) e em
+    `app/api/auth/logout/route.ts` (limpeza do cookie). A mesma condição foi usada
+    nos dois para que o atributo do logout case com o da emissão e o navegador
+    aceite a remoção do cookie.
+  - **Escopo:** só esses dois route handlers; demais atributos
+    (`httpOnly: true`, `sameSite: 'lax'`, `path: '/'`, `maxAge`) inalterados.
+    Lógica de auth, hash (scrypt), assinatura HMAC do cookie, middleware e a tela
+    de login não foram tocados. Nenhum teste afirmava `secure: true`
+    literalmente, então nenhum teste precisou ser ajustado e nenhum novo foi
+    criado.
+  - **Validação:** registro npm em 403 nesta janela (sem `node_modules`), então
+    sem build/test/typecheck/lint local; correção correta por construção e CI
+    (Node 22) como gate autoritativo (AGENTS.md §5).
+
 - **2026-12-31** — **FEAT-002: documentação do login único fixo + registro da
   LIMITAÇÃO DE SEGURANÇA.** Na branch `issue/planner-horas-trabalhadas`,
   fechamento do lote de login: só Markdown/`.env.example`/registro vivo (NENHUM

@@ -86,7 +86,9 @@ export async function POST(request: Request): Promise<Response> {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
-    secure: true,
+    // Secure só em produção (HTTPS). Em dev (HTTP puro, ex.: localhost) o
+    // navegador não envia cookie Secure, o que inviabilizaria o login local.
+    secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
     maxAge: Math.floor(SESSION_DURATION_MS / 1000),

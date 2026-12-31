@@ -22,7 +22,9 @@ export async function POST(request: Request): Promise<Response> {
   // escopo/segurança usados na emissão, para garantir a remoção no navegador.
   cookieStore.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
-    secure: true,
+    // Mesma condição do login: Secure só em produção. Precisa casar com os
+    // atributos da emissão para o navegador aceitar a remoção do cookie.
+    secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
     maxAge: 0,
