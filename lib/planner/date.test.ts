@@ -6,6 +6,9 @@ import {
   startOfWeekSunday,
   eachDayInRange,
   buildHeatmapWeeks,
+  dayKeysForPeriod,
+  heatmapEndKeyForPeriod,
+  heatmapWeeksForPeriod,
 } from '@/lib/planner/date';
 
 describe('toDayKey', () => {
@@ -123,5 +126,139 @@ describe('buildHeatmapWeeks', () => {
   it('retorna vazio quando weeks <= 0', () => {
     expect(buildHeatmapWeeks('2024-06-19', 0)).toEqual([]);
     expect(buildHeatmapWeeks('2024-06-19', -3)).toEqual([]);
+  });
+});
+
+describe('dayKeysForPeriod', () => {
+  describe('week', () => {
+    it('retorna 7 chaves de domingo a sábado cobrindo refDate', () => {
+      // 2024-06-19 é uma quarta-feira; a semana vai de 2024-06-16 (domingo) a
+      // 2024-06-22 (sábado).
+      const keys = dayKeysForPeriod('week', new Date(2024, 5, 19));
+      expect(keys).toHaveLength(7);
+      expect(keys[0]).toBe('2024-06-16');
+      expect(keys[6]).toBe('2024-06-22');
+      expect(keys).toContain('2024-06-19');
+    });
+
+    it('retorna a própria semana quando refDate já é domingo', () => {
+      const keys = dayKeysForPeriod('week', new Date(2024, 5, 16));
+      expect(keys[0]).toBe('2024-06-16');
+      expect(keys[6]).toBe('2024-06-22');
+    });
+  });
+
+  describe('month', () => {
+    it('retorna do dia 01 ao último dia, em ordem crescente', () => {
+      const keys = dayKeysForPeriod('month', new Date(2024, 6, 10)); // julho
+      expect(keys[0]).toBe('2024-07-01');
+      expect(keys[keys.length - 1]).toBe('2024-07-31');
+      expect(keys).toHaveLength(31);
+      // Ordem crescente estável.
+      const sorted = [...keys].sort();
+      expect(keys).toEqual(sorted);
+    });
+
+    it('resolve fevereiro de ano bissexto com 29 dias', () => {
+      const keys = dayKeysForPeriod('month', new Date(2024, 1, 15));
+      expect(keys).toHaveLength(29);
+      expect(keys[0]).toBe('2024-02-01');
+      expect(keys[keys.length - 1]).toBe('2024-02-29');
+    });
+
+    it('resolve fevereiro de ano não bissexto com 28 dias', () => {
+      const keys = dayKeysForPeriod('month', new Date(2023, 1, 15));
+      expect(keys).toHaveLength(28);
+      expect(keys[0]).toBe('2023-02-01');
+      expect(keys[keys.length - 1]).toBe('2023-02-28');
+    });
+  });
+
+  describe('year', () => {
+    it('retorna 366 chaves em ano bissexto, de 01-01 a 12-31', () => {
+      const keys = dayKeysForPeriod('year', new Date(2024, 6, 10));
+      expect(keys).toHaveLength(366);
+      expect(keys[0]).toBe('2024-01-01');
+      expect(keys[keys.length - 1]).toBe('2024-12-31');
+    });
+
+    it('retorna 365 chaves em ano não bissexto, de 01-01 a 12-31', () => {
+      const keys = dayKeysForPeriod('year', new Date(2023, 6, 10));
+      expect(keys).toHaveLength(365);
+      expect(keys[0]).toBe('2023-01-01');
+      expect(keys[keys.length - 1]).toBe('2023-12-31');
+    });
+  });
+});
+
+describe('heatmapEndKeyForPeriod', () => {
+  it('week: usa o sábado da semana quando não ultrapassa refDate', () => {
+    // refDate = sábado 2024-06-22; fim da semana é o próprio sábado.
+    expect(heatmapEndKeyForPeriod('week', new Date(2024, 5, 22))).toBe(
+      '2024-06-22',
+    );
+  });
+
+  it('limita o endKey a refDate quando a janela termina no futuro', () => {
+    // Quarta 2024-06-19: a semana vai até sábado 2024-06-22, mas o fim não pode
+    // passar de refDate.
+    expect(heatmapEndKeyForPeriod('week', new Date(2024, 5, 19))).toBe(
+      '2024-06-19',
+    );
+    // Meio do mês: fim limitado a refDate, não ao dia 31.
+    expect(heatmapEndKeyForPeriod('month', new Date(2024, 6, 10))).toBe(
+      '2024-07-10',
+    );
+    // Meio do ano: fim limitado a refDate, não a 12-31.
+    expect(heatmapEndKeyForPeriod('year', new Date(2024, 6, 10))).toBe(
+      '2024-07-10',
+    );
+  });
+
+  it('month: usa o último dia quando refDate é o fim do mês', () => {
+    expect(heatmapEndKeyForPeriod('month', new Date(2024, 1, 29))).toBe(
+      '2024-02-29',
+    );
+  });
+
+  it('nunca retorna uma data posterior a refDate', () => {
+    const refKey = '2024-03-05';
+    for (const period of ['week', 'month', 'year'] as const) {
+      expect(
+        heatmapEndKeyForPeriod(period, new Date(2024, 2, 5)) <= refKey,
+      ).toBe(true);
+    }
+  });
+});
+
+describe('heatmapWeeksForPeriod', () => {
+  it('week: sempre 1 coluna', () => {
+    expect(heatmapWeeksForPeriod('week', new Date(2024, 5, 19))).toBe(1);
+    expect(heatmapWeeksForPeriod('week', new Date(2024, 5, 16))).toBe(1);
+  });
+
+  it('month: entre 4 e 6 colunas cobrindo o primeiro e o último dia visível', () => {
+    // Fevereiro de 2024 termina no mês; usa o último dia (29) como fim.
+    const weeks = heatmapWeeksForPeriod('month', new Date(2024, 1, 29));
+    expect(weeks).toBeGreaterThanOrEqual(4);
+    expect(weeks).toBeLessThanOrEqual(6);
+    // As colunas do heatmap devem conter o primeiro e o último dia da janela.
+    const endKey = heatmapEndKeyForPeriod('month', new Date(2024, 1, 29));
+    const columns = buildHeatmapWeeks(endKey, weeks);
+    const flat = columns.flat();
+    expect(flat).toContain('2024-02-01');
+    expect(flat).toContain('2024-02-29');
+  });
+
+  it('year: número de semanas que cobre de 01-jan ao endKey (tipicamente 53)', () => {
+    // Ano inteiro limitado ao fim do ano.
+    const weeks = heatmapWeeksForPeriod('year', new Date(2024, 11, 31));
+    expect(weeks).toBeGreaterThanOrEqual(52);
+    expect(weeks).toBeLessThanOrEqual(54);
+    const endKey = heatmapEndKeyForPeriod('year', new Date(2024, 11, 31));
+    const columns = buildHeatmapWeeks(endKey, weeks);
+    const flat = columns.flat();
+    expect(flat).toContain('2024-01-01');
+    expect(flat).toContain('2024-12-31');
   });
 });
