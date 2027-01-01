@@ -2,6 +2,220 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2026-12-31** — **Correção de SCHEMA do `.gitleaks.toml`: `[allowlist]`
+  SINGULAR com `commits` (PR #4).** Na branch `issue/planner-horas-trabalhadas`,
+  o job "Varredura de segredos (gitleaks)" (8.24.3) continuava acusando 1 leak
+  mesmo depois de várias tentativas de allowlist. **Causa-raiz (hipótese do
+  orquestrador, confirmada pela leitura do schema):** as tentativas anteriores
+  usavam blocos `[[allowlists]]` (PLURAL, array de tabelas), mas no nível raiz,
+  com `[extend] useDefault = true`, a allowlist que atua globalmente é o bloco
+  `[allowlist]` (SINGULAR, tabela única). Por isso os critérios `[[allowlists]]`
+  eram lidos ("using existing gitleaks config") mas não surtiam efeito.
+  - **Correção:** reescrito `.gitleaks.toml` com um ÚNICO bloco `[allowlist]`
+    singular, consolidando todos os critérios (o gitleaks suprime o achado quando
+    QUALQUER critério casa). Removidos os dois blocos `[[allowlists]]` plurais
+    (restam só menções a `[[allowlists]]` em COMENTÁRIOS, explicando o fix).
+    `[extend] useDefault = true` preservado (regras padrão intactas no resto do
+    repo).
+  - **Critérios no `[allowlist]`:**
+    1. `commits = ["f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c"]` — critério
+       CENTRAL. O scan roda por DIFF de commits (`--log-opts=--no-merges
+       --first-parent <range>`), e o literal foi adicionado no commit `f0d833c`;
+       ignorar o achado por ORIGEM dispensa casar o valor redigido sob `--redact`.
+    2. `paths = ['''lib/auth/.*\.test\.ts$''']` — mantém a supressão estreita.
+    3. `regexTarget = "line"` + `regexes = ['''segredo-de-teste[\w-]*''']` —
+       casa a LINHA inteira do achado (`line` é mais abrangente que `match` sob
+       `--redact`).
+    4. `stopwords = ["segredo-de-teste"]`.
+  - **Schema (gitleaks 8.24.x):** `[allowlist]` é TABELA única (não array);
+    `commits`/`paths`/`regexes`/`stopwords` são listas de strings; `regexTarget`
+    ∈ {"match","line","secret"}. `commits` é a grafia correta do campo de
+    allowlist por commit. TOML validado localmente com `tomllib` (um só
+    `[allowlist]`, sem chave `allowlists` plural, listas de strings).
+  - **Escopo:** alterados APENAS `.gitleaks.toml` e este registro. NÃO reescrito
+    histórico, NÃO tocado código de produção nem testes.
+  - **Validação:** gitleaks não está instalado na sandbox e o registro npm segue
+    em 403 (AGENTS.md §5); validação autoritativa é o CI do PR #4. O push e o
+    monitoramento do CI são do orquestrador.
+
+- **2026-12-31** — **Eliminação do literal de alta entropia na origem +
+  fingerprint no gitleaks (PR #4, secret-scan ainda vermelho sob `--redact`).** Na
+  branch `issue/planner-horas-trabalhadas`, a allowlist por valor
+  (`regexes`/`stopwords`) não suprimia o achado porque o CI roda com `--redact`:
+  sob redação, o trecho que a regra `generic-api-key` captura pode diferir do
+  literal inteiro, então o casamento por valor não era confiável. **Correção em
+  duas camadas:**
+  1. **Origem (principal):** em `lib/auth/session.test.ts`, `SECRET` deixou de ser
+     um literal e passou a ser gerado em runtime com a crypto nativa do Node
+     (`import { randomBytes } from 'node:crypto'` + `randomBytes(24).toString('hex')`).
+     O arquivo já usa `// @vitest-environment node`, então `node:crypto` está
+     disponível. O valor é irrelevante para os testes (os casos de "segredo
+     diferente" usam `SECRET + 'x'`/`'outro-segredo'` e o de "segredo vazio" usa
+     `''` literal, de baixa entropia). Nenhuma lógica de teste alterada; nenhuma
+     dependência nova. Com isso não há mais literal de alta entropia em nenhum
+     `*.test.ts` de `lib/auth/` (os únicos outros literais são `'segredo'`,
+     `'seg'`, `'outro-segredo'`, todos de baixa entropia).
+  2. **Defesa extra:** adicionado um segundo bloco `[[allowlists]]` ao
+     `.gitleaks.toml` com `fingerprints = [ "f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c:lib/auth/session.test.ts:generic-api-key:14" ]`,
+     suprimindo o achado por identidade estável (`<commitSHA>:<path>:<ruleID>:<startLine>`),
+     independente do valor redigido. O commit `f0d833c` segue no range do scan
+     porque empilhamos commits, sem reescrever histórico. O bloco antigo
+     (`paths`/`regexes`/`stopwords`) foi mantido como defesa redundante.
+  TOML validado localmente com `tomllib` (dois blocos `[[allowlists]]`, listas de
+  strings). gitleaks não está instalado na sandbox e o registro npm está bloqueado
+  (HTTP 403); validação autoritativa é o CI do PR #4.
+
+- **2026-12-31** — **Endurecimento da allowlist do gitleaks (PR #4, ainda
+  vermelho no secret-scan).** Na branch `issue/planner-horas-trabalhadas`, o job
+  "Varredura de segredos (gitleaks)" (8.24.3) continuava falhando mesmo com o
+  `.gitleaks.toml` já presente: o log confirmava que a config era lida ("using
+  existing gitleaks config"), mas a allowlist só por `paths` NÃO suprimia o achado
+  `generic-api-key` em `lib/auth/session.test.ts:14` no modo diff
+  (`gitleaks detect --log-opts=--no-merges --first-parent <range>`). **Correção:**
+  mantida a mesma `[[allowlists]]` estreita (e `[extend] useDefault = true`
+  intacto), agora com TRÊS critérios no MESMO bloco, já que o gitleaks suprime o
+  achado quando QUALQUER critério casa:
+  1. `paths = [ '''lib/auth/.*\.test\.ts$''' ]` (inalterado);
+  2. `regexTarget = "match"` + `regexes = [ '''segredo-de-teste[\w-]*''' ]`,
+     casando o VALOR literal de teste (`segredo-de-teste-bem-longo-123456`) e
+     quaisquer outros segredos de teste no mesmo padrão;
+  3. `stopwords = [ "segredo-de-teste" ]`, via de supressão por substring do
+     segredo detectado.
+  Grep confirmou que `segredo-de-teste` só aparece em `session.test.ts` (nenhum
+  outro teste de auth usa literal parecido). Nenhum código de produção alterado;
+  `session.test.ts` preservado. TOML validado localmente com `tomllib` (schema
+  8.24.x: `paths`/`regexes`/`stopwords` como listas de strings no mesmo bloco).
+  gitleaks não está instalado na sandbox e o registro npm está bloqueado (HTTP
+  403), então a validação autoritativa é o CI do PR #4.
+
+- **2026-12-31** — **Fix do CI do PR #4: 3 defeitos de teste/config (sem tocar em
+  produção).** Na branch `issue/planner-horas-trabalhadas`, corrigidos os 3 pontos
+  que derrubavam o CI do PR #4. Nenhum era bug de produção; `lib/auth/password.ts`,
+  `lib/auth/session.ts` e `lib/planner/supabase-repository.ts` ficaram INTACTOS.
+  - **Problema 1 — gitleaks (falso-positivo em teste).** O job de secret-scan
+    falhava porque a regra `generic-api-key` sinalizava `const SECRET = '...'` em
+    `lib/auth/session.test.ts:14` (valor de teste inofensivo, só assina/valida o
+    token HMAC nos testes, com entropia alta). **Correção:** novo `.gitleaks.toml`
+    na raiz com `[extend] useDefault = true` (preserva TODAS as regras padrão do
+    gitleaks 8.24.x) + uma `[[allowlists]]` ESTREITA por `paths` casando apenas
+    `lib/auth/.*\.test\.ts$`. Assim o scanner continua ativo em produção (inclusive
+    no restante de `lib/auth/`) e só o falso-positivo em testes de auth é suprimido.
+    Preferida a allowlist à redução de entropia do literal; `session.test.ts` NÃO
+    foi alterado. Removido um `regexTarget = "path"` inicial por não ser alvo válido
+    do schema (regexTarget age sobre `regexes`, não sobre `paths`); `paths` já casa
+    contra o caminho do arquivo por si só. TOML validado localmente com `tomllib`.
+  - **Problema 2 — teste "hash adulterado" frágil (`lib/auth/password.test.ts`).**
+    O teste trocava só o último CARACTERE base64 da chave derivada; dependendo do
+    padding isso podia decodificar para os MESMOS bytes, deixando `expected`
+    inalterado e `verifyPassword` retornando `true` (teste falhava
+    `expected true to be false`). **Correção:** adulteração determinística ao nível
+    dos BYTES — decodifica `parts[3]` para `Buffer`, faz `derivado[0] ^= 0xff` e
+    re-encoda. A mudança de bytes é garantida e o tamanho do buffer é preservado (o
+    código deriva com `expected.length`, mantendo o caminho de `timingSafeEqual`).
+    Intenção do teste (hash armazenado adulterado é rejeitado) preservada;
+    comentários em pt-BR mantidos. Verificado fora do vitest com um script Node
+    isolado (replica hash/verify): 200 execuções com salt aleatório rejeitaram
+    sempre o hash adulterado e aceitaram sempre o original.
+  - **Problema 3 — asserção contra UUIDs aleatórios
+    (`lib/planner/supabase-repository.test.ts`).** O teste "sinaliza FALHA
+    (ok: false)" fazia `expect(result.state).toEqual(createDefaultState())`, mas
+    `createDefaultState()` gera UUIDs ALEATÓRIOS a cada chamada, então os `id` nunca
+    coincidiam e o `toEqual` sempre falhava. **Correção:** mantido
+    `expect(result.ok).toBe(false)` e a asserção passou a verificar a FORMA do
+    estado sem depender dos ids — `result.state.entries` é `[]`,
+    `result.state.categories` tem o mesmo `length` do padrão, e as categorias são
+    comparadas só por `name`/`color` (via `map((c) => ({ name, color }))` dos dois
+    lados). Preferido `map` para `{ name, color }` em vez de destruturar `{ id,
+    ...resto }` para não disparar `@typescript-eslint/no-unused-vars` do `next lint`
+    (o `eslint-config-next` não liga `ignoreRestSiblings`). Comentários pt-BR.
+  - **Escopo e dependências:** alterados APENAS `.gitleaks.toml` (novo),
+    `lib/auth/password.test.ts`, `lib/planner/supabase-repository.test.ts` e este
+    registro. NENHUM código de produção tocado, NENHUMA dependência nova,
+    `package.json`/lock inalterados.
+  - **Validação:** registro npm em 403 nesta sandbox (sem `node_modules`), então sem
+    `npm test`/`typecheck`/`lint`/`build` locais (AGENTS.md §5); o CI (Node 22) é o
+    gate autoritativo. TOML validado com `tomllib`; a lógica do Problema 2 validada
+    com script Node isolado usando só `node:crypto`.
+
+- **2026-12-31** — **Fix de revisão: cookie de sessão com `secure` condicional ao
+  ambiente.** Na branch `issue/planner-horas-trabalhadas`, correção de achado
+  não bloqueante do login único fixo. Antes, o cookie de sessão era emitido com
+  `secure: true` incondicional em dois pontos, o que inviabilizava o login em
+  desenvolvimento local (HTTP puro, ex.: `localhost`), já que o navegador não
+  envia cookie `Secure` por HTTP.
+  - **O que mudou:** `secure` passou a ser `process.env.NODE_ENV === 'production'`
+    (true em produção/HTTPS na Vercel, false fora disso) em
+    `app/api/auth/login/route.ts` (emissão do cookie) e em
+    `app/api/auth/logout/route.ts` (limpeza do cookie). A mesma condição foi usada
+    nos dois para que o atributo do logout case com o da emissão e o navegador
+    aceite a remoção do cookie.
+  - **Escopo:** só esses dois route handlers; demais atributos
+    (`httpOnly: true`, `sameSite: 'lax'`, `path: '/'`, `maxAge`) inalterados.
+    Lógica de auth, hash (scrypt), assinatura HMAC do cookie, middleware e a tela
+    de login não foram tocados. Nenhum teste afirmava `secure: true`
+    literalmente, então nenhum teste precisou ser ajustado e nenhum novo foi
+    criado.
+  - **Validação:** registro npm em 403 nesta janela (sem `node_modules`), então
+    sem build/test/typecheck/lint local; correção correta por construção e CI
+    (Node 22) como gate autoritativo (AGENTS.md §5).
+
+- **2026-12-31** — **FEAT-002: documentação do login único fixo + registro da
+  LIMITAÇÃO DE SEGURANÇA.** Na branch `issue/planner-horas-trabalhadas`,
+  fechamento do lote de login: só Markdown/`.env.example`/registro vivo (NENHUM
+  código de aplicação tocado — a implementação é a FEAT-001, commit `08d650f`).
+  Os nomes das variáveis foram conferidos contra `lib/auth/config.ts` antes de
+  escrever: `APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD_HASH`, `APP_AUTH_SECRET`.
+  - **O que foi feito:**
+    - **`.env.example`:** refinados os comentários pt-BR das três variáveis de
+      login (já adicionadas pela FEAT-001). Deixa explícito que são SERVER-SIDE,
+      SEM prefixo `NEXT_PUBLIC_` (não vão ao bundle do cliente), que NUNCA devem
+      ser commitadas com valor real, que `APP_AUTH_PASSWORD_HASH` é o HASH gerado
+      por `npm run gerar-hash-senha` (nunca a senha em texto puro) e que
+      `APP_AUTH_SECRET` deve ser um valor aleatório forte (com exemplo de
+      geração). Variáveis `NEXT_PUBLIC_SUPABASE_*` preservadas.
+    - **`docs/auth-setup.md` (novo, pt-BR, estilo de `supabase-setup.md`):**
+      modelo de login único fixo; como gerar o hash (`npm run gerar-hash-senha`
+      ou `node scripts/gerar-hash-senha.mjs`, preferindo o modo interativo para
+      não deixar a senha no histórico do shell); como gerar o `APP_AUTH_SECRET`
+      (`node -e "...randomBytes(32).toString('base64')"`); como definir as três
+      variáveis em `.env.local` e na Vercel (Settings → Environment Variables,
+      Production + Preview) + redeploy; e a seção final OBRIGATÓRIA "Implicação de
+      segurança (importante)".
+    - **`README.md`:** nova seção "Autenticação (login único fixo)" apontando
+      para `docs/auth-setup.md`, listando as três variáveis server-side e
+      resumindo a limitação de segurança.
+    - **`anotacoes/stack-e-deploy.md`:** seção "Segurança (fase atual)" passou a
+      registrar o login único fixo e a reforçar a limitação.
+  - **Decisões e racional (herdados da FEAT-001, documentados aqui):** usar a
+    **crypto nativa** (Node `crypto` + Web Crypto) sem adicionar NENHUMA
+    dependência; **HMAC via Web Crypto** (`crypto.subtle`) para assinar/validar o
+    cookie porque o `middleware.ts` roda no **Edge Runtime** (sem o módulo
+    `crypto` do Node); **scrypt** (Node `crypto`) para o hash de senha SOMENTE no
+    route handler (runtime Node), nunca no middleware; cookie de sessão
+    **HttpOnly / Secure / SameSite=lax**; variáveis **server-side sem
+    `NEXT_PUBLIC_`** para não vazar no bundle do cliente.
+  - **Limitação de segurança (documentada, não resolvida):** o login protege só a
+    INTERFACE. O app é client-side e a `NEXT_PUBLIC_SUPABASE_ANON_KEY` vai no
+    bundle; o RLS atual libera o papel `anon`, então quem tem URL + chave anon lê
+    e escreve os dados direto na API do Supabase, **contornando** a tela de login.
+    Segurança real de dados exigiria **Supabase Auth + RLS por usuário** — modelo
+    que o usuário optou por NÃO adotar agora, registrado como trilha de evolução.
+    Esta FEAT **não** altera o RLS nem implementa multiusuário.
+  - **Dependências / lock:** NENHUMA dependência foi adicionada. A FEAT-001 só
+    acrescentou o npm script `gerar-hash-senha` (verificado em `package.json` e no
+    diff do commit `08d650f`); as seções `dependencies`/`devDependencies`/
+    `overrides` ficaram intactas, logo o `package-lock.json` permanece em
+    sincronia e não precisa ser regenerado.
+  - **Validação:** mudança só de docs/registro vivo, então sem
+    build/test/typecheck/lint (e o registro npm segue em 403 nesta janela;
+    AGENTS.md §5). Nomes de variáveis cruzados com `lib/auth/config.ts`. CI
+    (Node 22) é o gate; o gitleaks é a rede de segurança — nenhum segredo real foi
+    introduzido.
+  - **Pendências / a confirmar:** configurar as três env vars
+    (`APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD_HASH`, `APP_AUTH_SECRET`) em
+    Production + Preview na Vercel e redeploy; a feature NÃO altera o RLS, então os
+    dados seguem acessíveis sob a política `anon` até a adoção de Supabase Auth.
+
 - **2026-12-31** — **Correções da revisão semântica v1 da integração Supabase
   (`2026-12-31-210515-review.md`, veredito NEEDS_CHANGES).** Na branch
   `issue/planner-horas-trabalhadas`, atendidos os 5 achados do review (1 bloqueante de

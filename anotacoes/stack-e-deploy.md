@@ -18,9 +18,18 @@
   `supabase/migrations/0001_init_planner.sql` no SQL Editor e definir as duas
   variáveis `NEXT_PUBLIC_SUPABASE_*` local (`.env.local`) e na Vercel
   (Production + Preview). Runbook em [`../docs/supabase-setup.md`](../docs/supabase-setup.md).
-- **Segurança (fase atual):** sem auth; política RLS `anon`-permissiva torna os
-  dados efetivamente públicos (quem tem URL + chave anon lê/escreve). Variante
-  por usuário (`auth.uid()`) documentada e comentada na migration como evolução.
+- **Segurança (fase atual):** adicionado **login único fixo** (um só
+  usuário/senha) que protege a INTERFACE: cookie de sessão **HttpOnly** assinado
+  via **HMAC (Web Crypto)**, hash de senha **scrypt** server-side (só no route
+  handler Node) e proteção de rotas por **middleware** (fail-closed sem
+  `APP_AUTH_SECRET`). Três variáveis server-side sem `NEXT_PUBLIC_`
+  (`APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD_HASH`, `APP_AUTH_SECRET`); runbook em
+  [`../docs/auth-setup.md`](../docs/auth-setup.md). **Limitação:** o login
+  protege a interface, NÃO os dados. A política RLS `anon`-permissiva mantém os
+  dados acessíveis para quem tem URL + chave anon (a `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+  vai no bundle do cliente), contornando a tela de login. Trilha de evolução para
+  segurança real de dados = **Supabase Auth + RLS por usuário** (`auth.uid()`),
+  variante já documentada e comentada na migration.
 - **Produção:** branch `main`. **Previews/testes:** branch `develop`.
 
 ## Runtime / versão de Node

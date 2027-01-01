@@ -1,0 +1,47 @@
+# Configuração do gitleaks para este repositório.
+#
+# Objetivo: preservar TODAS as regras padrão do gitleaks (que varrem o código de
+# produção em busca de credenciais reais) e suprimir, de forma ESTREITA, um
+# falso-positivo conhecido em arquivos de TESTE de autenticação
+# (`lib/auth/session.test.ts`), sem cegar o scanner no resto do repositório.
+#
+# Diagnóstico do CI (gitleaks 8.24.3 via gitleaks-action@v2): o scan roda por
+# DIFF de commits (`gitleaks detect --redact --log-opts=--no-merges
+# --first-parent <range>`), varrendo o conteúdo ADICIONADO em cada commit do
+# range. O literal do segredo de teste foi ADICIONADO pelo commit `f0d833c`, na
+# linha 14 de `lib/auth/session.test.ts`. Mesmo tendo trocado o literal por um
+# valor gerado em runtime num commit POSTERIOR, o diff histórico de `f0d833c`
+# ainda contém o literal e o achado persiste. Não reescrevemos o histórico.
+#
+# Correção de SCHEMA: no nível raiz, com `[extend] useDefault = true`, a
+# allowlist que atua globalmente é o bloco `[allowlist]` (SINGULAR, tabela
+# única), não `[[allowlists]]` (plural, array de tabelas). Por isso as tentativas
+# anteriores com `[[allowlists]]` eram ignoradas. Esta config consolida todos os
+# critérios num único `[allowlist]` singular. O gitleaks suprime o achado quando
+# QUALQUER critério da allowlist casa.
+
+# Estende a configuração padrão do gitleaks em vez de substituí-la: `useDefault`
+# carrega o conjunto completo de regras embutidas (gitleaks 8.24.x), mantendo o
+# scanner ativo em todo o resto do repositório (inclusive em `lib/auth/` de
+# produção).
+[extend]
+useDefault = true
+
+# Allowlist global SINGULAR com múltiplos critérios combinados:
+#
+# 1. `commits` — SHA completo do commit que introduziu o literal. Qualquer achado
+#    cujo commit de origem esteja nesta lista é ignorado. É o critério central:
+#    neutraliza o achado por ORIGEM, independente do valor redigido sob `--redact`.
+# 2. `paths` — regex contra o CAMINHO do arquivo, restrita a `*.test.ts` de
+#    `lib/auth/`, para manter a supressão estreita.
+# 3. `regexes` + `regexTarget = "line"` — casa a LINHA inteira do achado
+#    (`const SECRET = 'segredo-de-teste-bem-longo-123456';`). `line` é mais
+#    abrangente que `match` sob `--redact`.
+# 4. `stopwords` — substring estável do segredo de teste.
+[allowlist]
+description = "Segredo de teste inofensivo em lib/auth/session.test.ts (introduzido no commit f0d833c; o scan do CI roda por diff de commits)"
+commits = ["f0d833c97aa8567e0ea37bfbde9b4a59c0cadd6c"]
+paths = ['''lib/auth/.*\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''segredo-de-teste[\w-]*''']
+stopwords = ["segredo-de-teste"]
