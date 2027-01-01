@@ -2,7 +2,7 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
-- **2026-12-31** — **Lote calendário/densidade/filtro de período: melhorias no
+- **2027-01-01** — **Lote calendário/densidade/filtro de período: melhorias no
   heatmap do planner (branch `issue/calendario-densidade-filtro-periodo`, a partir
   de `develop`).** Três commits: FEAT-001 (`96fe888`), FEAT-002 (`9ff709b` +
   refinamento `83fcd05`) e FEAT-003 (`3fce8a2`). Objetivo: melhorar o
