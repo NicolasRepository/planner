@@ -5,6 +5,7 @@ import {
   totalHoursInRange,
   maxHoursInRange,
   hoursByCategoryForDay,
+  dominantCategoryForDay,
   intensityLevel,
 } from '@/lib/planner/aggregate';
 import type { TimeEntry } from '@/lib/planner/types';
@@ -119,6 +120,47 @@ describe('hoursByCategoryForDay', () => {
 
   it('retorna objeto vazio quando não há lançamentos no dia', () => {
     expect(hoursByCategoryForDay(entries, '2024-12-25')).toEqual({});
+  });
+});
+
+describe('dominantCategoryForDay', () => {
+  it('retorna a categoria com mais horas no dia', () => {
+    // Em 2024-06-01: estudos 3.5 vs projeto 3 => estudos vence.
+    expect(dominantCategoryForDay(entries, '2024-06-01')).toBe('estudos');
+  });
+
+  it('soma múltiplos lançamentos da mesma categoria antes de comparar', () => {
+    // estudos aparece em dois lançamentos (2 + 1.5 = 3.5) e só assim supera
+    // projeto (3). Se não somasse, cada lançamento isolado perderia.
+    const data: TimeEntry[] = [
+      { id: 'a', categoryId: 'projeto', date: '2024-06-10', hours: 3 },
+      { id: 'b', categoryId: 'estudos', date: '2024-06-10', hours: 2 },
+      { id: 'c', categoryId: 'estudos', date: '2024-06-10', hours: 1.5 },
+    ];
+    expect(dominantCategoryForDay(data, '2024-06-10')).toBe('estudos');
+  });
+
+  it('no empate, mantém a primeira categoria pela ordem de inserção', () => {
+    // 'projeto' aparece primeiro e empata com 'estudos' em 4h => vence projeto.
+    const empate: TimeEntry[] = [
+      { id: 'a', categoryId: 'projeto', date: '2024-06-11', hours: 4 },
+      { id: 'b', categoryId: 'estudos', date: '2024-06-11', hours: 4 },
+    ];
+    expect(dominantCategoryForDay(empate, '2024-06-11')).toBe('projeto');
+
+    // Invertendo a ordem de inserção, o critério acompanha: vence estudos.
+    const empateInvertido: TimeEntry[] = [
+      { id: 'b', categoryId: 'estudos', date: '2024-06-11', hours: 4 },
+      { id: 'a', categoryId: 'projeto', date: '2024-06-11', hours: 4 },
+    ];
+    expect(dominantCategoryForDay(empateInvertido, '2024-06-11')).toBe(
+      'estudos',
+    );
+  });
+
+  it('retorna null quando o dia não tem horas lançadas', () => {
+    expect(dominantCategoryForDay(entries, '2024-12-25')).toBeNull();
+    expect(dominantCategoryForDay([], '2024-06-01')).toBeNull();
   });
 });
 
