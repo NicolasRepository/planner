@@ -1,7 +1,6 @@
 import * as React from 'react';
 
 import {
-  dominantCategoryForDay,
   hoursByCategoryForDay,
   hoursByDay,
   intensityLevel,
@@ -135,14 +134,56 @@ export function Heatmap({
   const todayKey = React.useMemo(() => toDayKey(new Date()), []);
 
   /**
+   * Índice dia -> categoria dominante, pré-agregado UMA vez por mudança de
+   * `entries` (em vez de varrer todas as entries por célula no render). Fazemos
+   * uma única passada por `entries` acumulando horas-por-dia-por-categoria num
+   * `Map` (que preserva a ordem de inserção das chaves), e derivamos a dominante
+   * com comparação estritamente maior — replicando EXATAMENTE o critério de
+   * `dominantCategoryForDay`: em caso de empate vence a primeira categoria na
+   * ordem em que aparece nas entries daquele dia. Dias sem horas não entram no
+   * mapa, então a leitura devolve `undefined` (tratado como "sem dominante").
+   */
+  const dominantByDay = React.useMemo(() => {
+    const hoursByDayByCategory = new Map<string, Map<string, number>>();
+    for (const entry of entries) {
+      let byCategory = hoursByDayByCategory.get(entry.date);
+      if (!byCategory) {
+        byCategory = new Map<string, number>();
+        hoursByDayByCategory.set(entry.date, byCategory);
+      }
+      byCategory.set(
+        entry.categoryId,
+        (byCategory.get(entry.categoryId) ?? 0) + entry.hours
+      );
+    }
+
+    const dominant = new Map<string, string>();
+    for (const [dayKey, byCategory] of hoursByDayByCategory) {
+      let dominantId: string | null = null;
+      let maxHours = -Infinity;
+      for (const [catId, hours] of byCategory) {
+        // Estritamente maior preserva a primeira categoria em caso de empate.
+        if (hours > maxHours) {
+          maxHours = hours;
+          dominantId = catId;
+        }
+      }
+      if (dominantId !== null) dominant.set(dayKey, dominantId);
+    }
+    return dominant;
+  }, [entries]);
+
+  /**
    * Cor a usar na célula de `dayKey`:
    * - com filtro de categoria: sempre a cor da categoria filtrada;
-   * - sem filtro: a cor da categoria dominante do dia (mais horas); quando o dia
-   *   não tem categoria dominante resolvível, cai na escala neutra (null).
+   * - sem filtro: a cor da categoria dominante do dia (mais horas), lida do
+   *   índice pré-agregado `dominantByDay`; quando o dia não tem categoria
+   *   dominante resolvível (sem horas, ou categoria que não existe mais em
+   *   `categories`), cai na escala neutra (null).
    */
   function cellColorFor(dayKey: string): PaletteColor | null {
     if (categoryId) return color;
-    const dominant = dominantCategoryForDay(entries, dayKey);
+    const dominant = dominantByDay.get(dayKey);
     return dominant ? categoryColorById[dominant] ?? null : null;
   }
 
@@ -274,7 +315,15 @@ export function Heatmap({
             GitHub: "Menos" -> 5 swatches (nível 0..4) -> "Mais". Os swatches
             são decorativos (aria-hidden); um rótulo textual pt-BR descreve a
             escala para a AT. Usa a cor corrente: a da categoria filtrada quando
-            há filtro; caso contrário a escala neutra. */}
+            há filtro; caso contrário a escala neutra.
+
+            DECISÃO INTENCIONAL (não é bug): sem filtro, a legenda usa a escala
+            neutra (emerald), mesmo que as células apareçam coloridas pela
+            categoria DOMINANTE de cada dia. A legenda comunica a ESCALA de
+            intensidade ("menos -> mais" horas por dia), e não a cor de uma
+            atividade específica; sem filtro não existe uma única cor
+            representativa (cada dia pode ter uma dominante diferente), então a
+            neutra é a escolha correta para ilustrar só a intensidade. */}
         <div
           className="mt-3 flex items-center gap-1 pl-[calc(1.75rem+4px)] text-[10px] text-muted-foreground"
           role="img"
