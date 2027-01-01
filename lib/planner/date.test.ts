@@ -209,15 +209,28 @@ describe('heatmapEndKeyForPeriod', () => {
     expect(heatmapEndKeyForPeriod('month', new Date(2024, 6, 10))).toBe(
       '2024-07-10',
     );
-    // Meio do ano: fim limitado a refDate, não a 12-31.
-    expect(heatmapEndKeyForPeriod('year', new Date(2024, 6, 10))).toBe(
-      '2024-07-10',
-    );
   });
 
   it('month: usa o último dia quando refDate é o fim do mês', () => {
     expect(heatmapEndKeyForPeriod('month', new Date(2024, 1, 29))).toBe(
       '2024-02-29',
+    );
+  });
+
+  it('year: janela móvel — o fim é sempre hoje (toDayKey(refDate))', () => {
+    // Meio do ano: o fim é o próprio refDate (hoje), não 12-31.
+    expect(heatmapEndKeyForPeriod('year', new Date(2024, 6, 10))).toBe(
+      '2024-07-10',
+    );
+    // Fim do ano: ainda é o próprio refDate.
+    expect(heatmapEndKeyForPeriod('year', new Date(2024, 11, 31))).toBe(
+      '2024-12-31',
+    );
+    // Regressão do CI: no 1º de janeiro o fim é o próprio dia (hoje), e a visão
+    // anual continua cheia (ver heatmapWeeksForPeriod). A semântica antiga de
+    // "1º de janeiro até hoje" dava ~1 semana aqui.
+    expect(heatmapEndKeyForPeriod('year', new Date(2027, 0, 1))).toBe(
+      '2027-01-01',
     );
   });
 
@@ -250,15 +263,30 @@ describe('heatmapWeeksForPeriod', () => {
     expect(flat).toContain('2024-02-29');
   });
 
-  it('year: número de semanas que cobre de 01-jan ao endKey (tipicamente 53)', () => {
-    // Ano inteiro limitado ao fim do ano.
-    const weeks = heatmapWeeksForPeriod('year', new Date(2024, 11, 31));
-    expect(weeks).toBeGreaterThanOrEqual(52);
-    expect(weeks).toBeLessThanOrEqual(54);
-    const endKey = heatmapEndKeyForPeriod('year', new Date(2024, 11, 31));
-    const columns = buildHeatmapWeeks(endKey, weeks);
+  it('year: visão anual móvel estilo GitHub — sempre 53 colunas', () => {
+    // A janela do ano não depende mais do dia do ano civil: é sempre a visão
+    // cheia dos últimos ~12 meses (53 colunas-semana) terminando em hoje.
+    expect(heatmapWeeksForPeriod('year', new Date(2024, 11, 31))).toBe(53);
+    expect(heatmapWeeksForPeriod('year', new Date(2024, 6, 10))).toBe(53);
+  });
+
+  it('year: no 1º de janeiro a visão anual continua cheia (regressão do CI)', () => {
+    // Regressão: no 1º de janeiro de 2027 a semântica antiga ("1º de janeiro até
+    // hoje") dava ~1 coluna / ~6 células e quebrava a visão anual. Agora são 53
+    // colunas e o endKey é o próprio 1º de janeiro (hoje).
+    const refDate = new Date(2027, 0, 1);
+    expect(heatmapWeeksForPeriod('year', refDate)).toBe(53);
+
+    const endKey = heatmapEndKeyForPeriod('year', refDate);
+    expect(endKey).toBe('2027-01-01');
+
+    const columns = buildHeatmapWeeks(endKey, heatmapWeeksForPeriod('year', refDate));
     const flat = columns.flat();
-    expect(flat).toContain('2024-01-01');
-    expect(flat).toContain('2024-12-31');
+    // Células reais (não vazias) muito acima de 300 — a visão anual cheia.
+    const reais = flat.filter((key) => key !== '');
+    expect(reais.length).toBeGreaterThan(300);
+    // A janela termina em hoje e cobre os ~12 meses anteriores.
+    expect(flat).toContain('2027-01-01');
+    expect(flat).toContain('2026-01-11'); // ~12 meses antes, dentro da janela
   });
 });

@@ -101,7 +101,18 @@ export function buildHeatmapWeeks(endKey: string, weeks: number): string[][] {
  *
  * - `'week'`: a semana do calendário (domingo a sábado) que contém a data.
  * - `'month'`: do dia 1 ao último dia do mês da data.
- * - `'year'`: de 1 de janeiro a 31 de dezembro do ano da data.
+ * - `'year'`: depende da função que consome o período (ver abaixo).
+ *
+ * Atenção à divergência proposital do `'year'` entre as duas famílias de
+ * helpers:
+ * - {@link dayKeysForPeriod} / {@link periodStart} / {@link periodEnd} usam o
+ *   ANO CIVIL (1º de janeiro a 31 de dezembro). Essas funções descrevem a janela
+ *   do calendário do ano e são usadas apenas em contextos que querem o ano civil.
+ * - {@link heatmapWeeksForPeriod} / {@link heatmapEndKeyForPeriod} usam a VISÃO
+ *   ANUAL MÓVEL estilo GitHub: ~53 semanas terminando em hoje (os últimos ~12
+ *   meses). O heatmap e o resumo do período derivam sua janela dessas duas
+ *   funções, então o `'year'` exibido é sempre a visão cheia dos últimos 12
+ *   meses, inclusive no começo do ano civil.
  */
 export type PeriodKind = 'week' | 'month' | 'year';
 
@@ -161,20 +172,40 @@ export function dayKeysForPeriod(period: PeriodKind, refDate: Date): string[] {
 }
 
 /**
- * Retorna o `endKey` ('YYYY-MM-DD') que o Heatmap deve usar para a janela do
- * período que contém `refDate`. É o último dia da janela, mas NUNCA no futuro:
- * quando a janela corrente termina depois de `refDate` (ex.: estamos no meio do
- * mês ou do ano), o fim é limitado a `refDate`. Função pura; apenas partes
- * locais da data.
+ * Número fixo de colunas-semana da visão anual estilo GitHub.
  *
- * Como `refDate` costuma ser "hoje", isso evita pintar células de dias futuros.
+ * O gráfico de contribuições do GitHub mostra sempre ~53 semanas terminando em
+ * hoje (os últimos ~12 meses), independentemente do mês/dia em que o usuário
+ * abre o app. Usamos esse valor para o período 'year' (janela MÓVEL), em vez de
+ * "1º de janeiro até hoje" (janela CORRENTE do ano civil) — esta última deixava
+ * o calendário quase vazio no começo do ano (no 1º de janeiro, ~1 coluna).
+ */
+const GITHUB_YEAR_WEEKS = 53;
+
+/**
+ * Retorna o `endKey` ('YYYY-MM-DD') que o Heatmap deve usar para a janela do
+ * período que contém `refDate`. Função pura; apenas partes locais da data.
+ *
+ * Convenção por período:
+ * - `'year'`: janela MÓVEL dos últimos ~12 meses (estilo GitHub). O fim é sempre
+ *   hoje (`toDayKey(refDate)`), então a visão anual fica cheia em qualquer dia do
+ *   ano (inclusive no 1º de janeiro).
+ * - `'week'` / `'month'`: janela CORRENTE. É o último dia da janela, mas NUNCA no
+ *   futuro: quando a janela corrente termina depois de `refDate` (ex.: estamos no
+ *   meio do mês), o fim é limitado a `refDate`, evitando pintar dias futuros.
+ *
+ * Como `refDate` costuma ser "hoje", em todos os casos o fim nunca passa de hoje.
  */
 export function heatmapEndKeyForPeriod(
   period: PeriodKind,
   refDate: Date,
 ): string {
-  const endKey = toDayKey(periodEnd(period, refDate));
   const refKey = toDayKey(refDate);
+  if (period === 'year') {
+    // Janela móvel: o fim é sempre hoje.
+    return refKey;
+  }
+  const endKey = toDayKey(periodEnd(period, refDate));
   return endKey <= refKey ? endKey : refKey;
 }
 
@@ -183,15 +214,22 @@ export function heatmapEndKeyForPeriod(
  * do período que contém `refDate`, no layout de contribuições do GitHub (uma
  * coluna = uma semana de domingo a sábado). Função pura; apenas partes locais.
  *
- * O total é contado pelas semanas de calendário (âncoras de domingo) que vão de
- * `startOfWeekSunday(primeiroDia)` até `startOfWeekSunday(ultimoDiaLimitado)`,
- * inclusive, onde `ultimoDiaLimitado` é {@link heatmapEndKeyForPeriod} (nunca no
- * futuro). Valores típicos: semana => 1, mês => 4 a 6, ano => até 53.
+ * Convenção por período:
+ * - `'year'`: sempre {@link GITHUB_YEAR_WEEKS} (53) colunas — a visão anual móvel
+ *   dos últimos ~12 meses terminando em hoje, como no gráfico do GitHub.
+ * - `'week'` / `'month'`: conta as semanas de calendário (âncoras de domingo) que
+ *   vão de `startOfWeekSunday(primeiroDia)` até `startOfWeekSunday(ultimoDiaLimitado)`,
+ *   inclusive, onde `ultimoDiaLimitado` é {@link heatmapEndKeyForPeriod} (nunca no
+ *   futuro). Valores típicos: semana => 1, mês => 4 a 6.
  */
 export function heatmapWeeksForPeriod(
   period: PeriodKind,
   refDate: Date,
 ): number {
+  if (period === 'year') {
+    // Visão anual fixa (janela móvel estilo GitHub), independente do dia do ano.
+    return GITHUB_YEAR_WEEKS;
+  }
   const firstWeekStart = startOfWeekSunday(periodStart(period, refDate));
   const lastWeekStart = startOfWeekSunday(
     parseDayKey(heatmapEndKeyForPeriod(period, refDate)),

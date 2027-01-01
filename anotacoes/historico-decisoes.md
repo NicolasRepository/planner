@@ -2,6 +2,43 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2027-01-01** — **Fix do período 'Ano': visão anual MÓVEL estilo GitHub
+  (branch `issue/calendario-densidade-filtro-periodo`, PR #6 para `develop`).** O
+  CI do PR #6 falhou em 1 teste (`PlannerApp.test.tsx` > 'trocar o período para
+  "Semana"…'): a 1ª asserção `contarCelulas() > 300` retornou `6`. Causa raiz: o
+  CI rodou em 2027-01-01 e a semântica do período `'year'` no heatmap era "1º de
+  janeiro do ano até hoje" (janela CORRENTE do ano civil), que no 1º de janeiro
+  dá ~1 coluna / ~6 células. Isso é indesejável (calendário vazio no começo do
+  ano) e é regressão frente à visão anterior (~53 semanas terminando em hoje).
+  - **Correção (`lib/planner/date.ts`):** para `'year'`, `heatmapWeeksForPeriod`
+    agora retorna SEMPRE 53 (constante `GITHUB_YEAR_WEEKS`) e
+    `heatmapEndKeyForPeriod` retorna `toDayKey(refDate)` (hoje). Ou seja, o
+    `'year'` passou a ser uma janela MÓVEL dos últimos ~12 meses terminando em
+    hoje (gráfico de contribuições estilo GitHub), independente do mês/dia em que
+    o app é aberto. `'week'` e `'month'` ficaram INALTERADOS (continuam janelas
+    CORRENTES com `endKey` limitado a hoje). O `PlannerApp` deriva `windowDayKeys`
+    (usado pelo Summary) das MESMAS colunas de `buildHeatmapWeeks(endKey,
+    weeksForPeriod)` que alimentam o Heatmap, então heatmap e resumo continuam
+    concordando exatamente — agora sobre os últimos ~12 meses no `'year'`.
+  - **Divergência proposital documentada:** `dayKeysForPeriod`/`periodStart`/
+    `periodEnd` mantêm o ANO CIVIL (1/jan a 31/dez) porque só são usados em
+    testes/contextos de ano civil; as funções do HEATMAP (`heatmapWeeksForPeriod`/
+    `heatmapEndKeyForPeriod`) usam a visão anual móvel. A nota ficou no JSDoc de
+    `PeriodKind`.
+  - **Testes ajustados (`lib/planner/date.test.ts`):** o caso `year` de
+    `heatmapEndKeyForPeriod` agora exige `endKey === toDayKey(refDate)` (meio,
+    fim e 1º de janeiro de 2027). O caso `year` de `heatmapWeeksForPeriod` exige
+    exatamente 53 colunas; adicionado caso explícito com `refDate = 2027-01-01`
+    travando a regressão (>300 células reais, janela cobrindo os últimos ~12
+    meses). Os limites do teste de integração `PlannerApp` (>300 e ≤7) NÃO foram
+    relaxados — a correção é na lógica do `'year'`, não no teste. Casos de
+    `week`/`month` (incl. fevereiro bissexto/não bissexto) preservados.
+  - **Não verificado localmente:** `npm install` falha com HTTP 403 na sandbox
+    (sem `node_modules`), então `vitest`/`typecheck`/`lint`/`build` não rodaram
+    aqui; validação por revisão e código correto por construção. CI (Node 22) é o
+    gate autoritativo (AGENTS.md §5). Push e monitoramento do CI são do
+    orquestrador.
+
 - **2027-01-01** — **Lote calendário/densidade/filtro de período: melhorias no
   heatmap do planner (branch `issue/calendario-densidade-filtro-periodo`, a partir
   de `develop`).** Três commits: FEAT-001 (`96fe888`), FEAT-002 (`9ff709b` +
