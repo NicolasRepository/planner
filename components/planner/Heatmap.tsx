@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import {
+  dominantCategoryForDay,
   hoursByCategoryForDay,
   hoursByDay,
   intensityLevel,
@@ -122,6 +123,29 @@ export function Heatmap({
     return map;
   }, [categories]);
 
+  // Mapa id -> cor da paleta, usado na visão "Todas" (sem filtro) para colorir
+  // cada célula pela cor da categoria DOMINANTE do dia.
+  const categoryColorById = React.useMemo(() => {
+    const map: Record<string, PaletteColor> = {};
+    for (const c of categories) map[c.id] = c.color;
+    return map;
+  }, [categories]);
+
+  // Dia de hoje, para realçar a célula correspondente com um contorno distinto.
+  const todayKey = React.useMemo(() => toDayKey(new Date()), []);
+
+  /**
+   * Cor a usar na célula de `dayKey`:
+   * - com filtro de categoria: sempre a cor da categoria filtrada;
+   * - sem filtro: a cor da categoria dominante do dia (mais horas); quando o dia
+   *   não tem categoria dominante resolvível, cai na escala neutra (null).
+   */
+  function cellColorFor(dayKey: string): PaletteColor | null {
+    if (categoryId) return color;
+    const dominant = dominantCategoryForDay(entries, dayKey);
+    return dominant ? categoryColorById[dominant] ?? null : null;
+  }
+
   // Rótulos de mês: para cada coluna, se o mês da primeira semana mudou em
   // relação à coluna anterior, mostramos o nome do mês acima dela.
   const monthLabels = React.useMemo(() => {
@@ -168,13 +192,16 @@ export function Heatmap({
     <div className="w-full overflow-x-auto">
       <div>
         {/* Rótulos de mês no topo (alinhados às colunas-semana, após o
-            espaço reservado aos rótulos de dia da semana). */}
-        <div className="mb-1 flex gap-[3px] pl-[calc(1.75rem+3px)]">
+            espaço reservado aos rótulos de dia da semana). A largura de cada
+            rótulo (w-4 = 16px) e o gap (gap-1 = 4px) acompanham o tamanho das
+            células; o padding-left reserva a largura do cabeçalho de dia
+            (1.75rem) mais um gap (4px) para alinhar à primeira coluna-semana. */}
+        <div className="mb-1 flex gap-1 pl-[calc(1.75rem+4px)]">
           {monthLabels.map((label, i) => (
             <div
               key={i}
               aria-hidden="true"
-              className="w-[12px] text-[10px] text-muted-foreground"
+              className="w-4 text-[10px] text-muted-foreground"
             >
               {label}
             </div>
@@ -188,14 +215,14 @@ export function Heatmap({
         <div
           role="grid"
           aria-label="Mapa de horas trabalhadas por dia"
-          className="flex flex-col gap-[3px]"
+          className="flex flex-col gap-1"
         >
           {WEEKDAY_NAMES.map((weekdayName, rowIndex) => (
-            <div key={rowIndex} role="row" className="flex items-center gap-[3px]">
+            <div key={rowIndex} role="row" className="flex items-center gap-1">
               <div
                 role="rowheader"
                 aria-label={weekdayName}
-                className="flex h-[12px] w-[1.75rem] items-center pr-1 text-[10px] leading-none text-muted-foreground"
+                className="flex h-4 w-[1.75rem] items-center pr-1 text-[10px] leading-none text-muted-foreground"
               >
                 <span aria-hidden="true">{WEEKDAY_LABELS[rowIndex]}</span>
               </div>
@@ -208,13 +235,18 @@ export function Heatmap({
                     <div
                       key={colIndex}
                       aria-hidden="true"
-                      className="h-[12px] w-[12px] rounded-[2px]"
+                      className="h-4 w-4 rounded-[2px]"
                     />
                   );
                 }
                 const hours = byDay[dayKey] ?? 0;
                 const level = intensityLevel(hours, max);
                 const label = tooltipFor(dayKey);
+                // Sem filtro, cada dia recebe a cor da sua categoria dominante;
+                // com filtro, a cor da categoria filtrada. O nível continua
+                // vindo do total do dia (intensityLevel).
+                const cellColor = cellColorFor(dayKey);
+                const isToday = dayKey === todayKey;
                 return (
                   <div
                     key={colIndex}
@@ -224,14 +256,43 @@ export function Heatmap({
                     title={label}
                     aria-label={label}
                     className={cn(
-                      'h-[12px] w-[12px] rounded-[2px] ring-1 ring-inset ring-black/5 dark:ring-white/5',
-                      intensityClass(color, level)
+                      // Anel visível para separar os dias uns dos outros.
+                      'h-4 w-4 rounded-[2px] ring-1 ring-inset ring-black/10 dark:ring-white/10',
+                      intensityClass(cellColor, level),
+                      // Realce do dia de HOJE: contorno espesso na cor de
+                      // destaque, sem alterar o fundo da intensidade.
+                      isToday && 'ring-2 ring-ring'
                     )}
                   />
                 );
               })}
             </div>
           ))}
+        </div>
+
+        {/* Legenda de intensidade no estilo do gráfico de contribuições do
+            GitHub: "Menos" -> 5 swatches (nível 0..4) -> "Mais". Os swatches
+            são decorativos (aria-hidden); um rótulo textual pt-BR descreve a
+            escala para a AT. Usa a cor corrente: a da categoria filtrada quando
+            há filtro; caso contrário a escala neutra. */}
+        <div
+          className="mt-3 flex items-center gap-1 pl-[calc(1.75rem+4px)] text-[10px] text-muted-foreground"
+          role="img"
+          aria-label="Escala de intensidade: de menos para mais horas por dia"
+        >
+          <span aria-hidden="true">Menos</span>
+          <div className="flex items-center gap-1" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((level) => (
+              <div
+                key={level}
+                className={cn(
+                  'h-4 w-4 rounded-[2px] ring-1 ring-inset ring-black/10 dark:ring-white/10',
+                  intensityClass(color, level as 0 | 1 | 2 | 3 | 4)
+                )}
+              />
+            ))}
+          </div>
+          <span aria-hidden="true">Mais</span>
         </div>
       </div>
     </div>
