@@ -107,6 +107,35 @@ export function hoursByCategoryForDay(
 }
 
 /**
+ * Retorna o `categoryId` com MAIS horas somadas no dia `dayKey`, ou `null`
+ * quando o dia não tem horas lançadas. Reaproveita {@link hoursByCategoryForDay}
+ * para somar os lançamentos (inclusive múltiplos lançamentos da mesma categoria)
+ * antes de comparar.
+ *
+ * Critério de desempate (determinístico): quando duas ou mais categorias empatam
+ * no maior total, vence a PRIMEIRA na ordem de iteração das chaves do objeto de
+ * breakdown (que, para chaves string, segue a ordem de inserção, ou seja, a
+ * ordem em que cada categoria aparece pela primeira vez em `entries`). Esse
+ * critério mantém o resultado estável e testável.
+ */
+export function dominantCategoryForDay(
+  entries: TimeEntry[],
+  dayKey: string,
+): string | null {
+  const byCategory = hoursByCategoryForDay(entries, dayKey);
+  let dominant: string | null = null;
+  let maxHours = -Infinity;
+  for (const [categoryId, hours] of Object.entries(byCategory)) {
+    // Estritamente maior preserva a primeira categoria em caso de empate.
+    if (hours > maxHours) {
+      maxHours = hours;
+      dominant = categoryId;
+    }
+  }
+  return dominant;
+}
+
+/**
  * Mapeia as horas de um dia para um nível de intensidade de 0 a 4 (estilo
  * GitHub), usando `max` (o maior total diário observado) como referência.
  *

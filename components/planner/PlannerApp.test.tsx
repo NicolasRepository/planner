@@ -131,6 +131,45 @@ describe('PlannerApp (integração)', () => {
     await user.selectOptions(screen.getByLabelText('Atividade'), 'Todas');
     await waitFor(() => expect(getResumoTotal()).toContain('7h'));
   });
+
+  it('trocar o período para "Semana" restringe a janela do heatmap e do resumo', async () => {
+    const user = userEvent.setup();
+    const repository = new AsyncLocalStoragePlannerRepository();
+    renderWithProviders(<PlannerApp repository={repository} />);
+
+    await waitFor(() =>
+      expect(screen.getByText('Registrar horas')).toBeInTheDocument(),
+    );
+
+    /** Conta as células reais do heatmap (cada uma tem data-day='YYYY-MM-DD'). */
+    function contarCelulas(): number {
+      return document.querySelectorAll('[data-day]').length;
+    }
+
+    // Padrão 'Ano': janela anual (~53 semanas -> centenas de células).
+    const celulasAno = contarCelulas();
+    expect(celulasAno).toBeGreaterThan(300);
+
+    // Troca o período para 'Semana' via o filtro de período.
+    await user.selectOptions(screen.getByLabelText('Período'), 'Semana');
+
+    // A janela encolhe para a semana corrente (no máximo 7 células, porque a
+    // semana vai de domingo a sábado e dias futuros ficam vazios).
+    await waitFor(() => expect(contarCelulas()).toBeLessThan(celulasAno));
+    expect(contarCelulas()).toBeLessThanOrEqual(7);
+
+    // Um lançamento fora da semana corrente (40 dias atrás) não entra na janela
+    // da semana, então o resumo continua zerado. Garante que heatmap e resumo
+    // concordam sobre a mesma janela restrita.
+    const foraDaSemana = toDayKey(
+      new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
+    );
+    expect(
+      document.querySelector(`[data-day="${foraDaSemana}"]`),
+      'dia de 40 dias atrás não deveria estar na janela da semana',
+    ).toBeNull();
+    expect(getResumoTotal()).toContain('0h');
+  });
 });
 
 // Garante que uma FALHA de load NUNCA dispara um save destrutivo. Este é o

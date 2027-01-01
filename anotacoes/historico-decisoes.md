@@ -2,6 +2,94 @@
 
 > Acrescente novas entradas no topo desta lista, sempre com data.
 
+- **2027-01-01** — **Fix do período 'Ano': visão anual MÓVEL estilo GitHub
+  (branch `issue/calendario-densidade-filtro-periodo`, PR #6 para `develop`).** O
+  CI do PR #6 falhou em 1 teste (`PlannerApp.test.tsx` > 'trocar o período para
+  "Semana"…'): a 1ª asserção `contarCelulas() > 300` retornou `6`. Causa raiz: o
+  CI rodou em 2027-01-01 e a semântica do período `'year'` no heatmap era "1º de
+  janeiro do ano até hoje" (janela CORRENTE do ano civil), que no 1º de janeiro
+  dá ~1 coluna / ~6 células. Isso é indesejável (calendário vazio no começo do
+  ano) e é regressão frente à visão anterior (~53 semanas terminando em hoje).
+  - **Correção (`lib/planner/date.ts`):** para `'year'`, `heatmapWeeksForPeriod`
+    agora retorna SEMPRE 53 (constante `GITHUB_YEAR_WEEKS`) e
+    `heatmapEndKeyForPeriod` retorna `toDayKey(refDate)` (hoje). Ou seja, o
+    `'year'` passou a ser uma janela MÓVEL dos últimos ~12 meses terminando em
+    hoje (gráfico de contribuições estilo GitHub), independente do mês/dia em que
+    o app é aberto. `'week'` e `'month'` ficaram INALTERADOS (continuam janelas
+    CORRENTES com `endKey` limitado a hoje). O `PlannerApp` deriva `windowDayKeys`
+    (usado pelo Summary) das MESMAS colunas de `buildHeatmapWeeks(endKey,
+    weeksForPeriod)` que alimentam o Heatmap, então heatmap e resumo continuam
+    concordando exatamente — agora sobre os últimos ~12 meses no `'year'`.
+  - **Divergência proposital documentada:** `dayKeysForPeriod`/`periodStart`/
+    `periodEnd` mantêm o ANO CIVIL (1/jan a 31/dez) porque só são usados em
+    testes/contextos de ano civil; as funções do HEATMAP (`heatmapWeeksForPeriod`/
+    `heatmapEndKeyForPeriod`) usam a visão anual móvel. A nota ficou no JSDoc de
+    `PeriodKind`.
+  - **Testes ajustados (`lib/planner/date.test.ts`):** o caso `year` de
+    `heatmapEndKeyForPeriod` agora exige `endKey === toDayKey(refDate)` (meio,
+    fim e 1º de janeiro de 2027). O caso `year` de `heatmapWeeksForPeriod` exige
+    exatamente 53 colunas; adicionado caso explícito com `refDate = 2027-01-01`
+    travando a regressão (>300 células reais, janela cobrindo os últimos ~12
+    meses). Os limites do teste de integração `PlannerApp` (>300 e ≤7) NÃO foram
+    relaxados — a correção é na lógica do `'year'`, não no teste. Casos de
+    `week`/`month` (incl. fevereiro bissexto/não bissexto) preservados.
+  - **Não verificado localmente:** `npm install` falha com HTTP 403 na sandbox
+    (sem `node_modules`), então `vitest`/`typecheck`/`lint`/`build` não rodaram
+    aqui; validação por revisão e código correto por construção. CI (Node 22) é o
+    gate autoritativo (AGENTS.md §5). Push e monitoramento do CI são do
+    orquestrador.
+
+- **2027-01-01** — **Lote calendário/densidade/filtro de período: melhorias no
+  heatmap do planner (branch `issue/calendario-densidade-filtro-periodo`, a partir
+  de `develop`).** Três commits: FEAT-001 (`96fe888`), FEAT-002 (`9ff709b` +
+  refinamento `83fcd05`) e FEAT-003 (`3fce8a2`). Objetivo: melhorar o
+  calendário/heatmap conforme pedido do usuário. O push e os PRs
+  (`issue/*` → `develop` → `main`) são do orquestrador.
+  - **FEAT-001 (`lib/planner/date.ts` e `aggregate.ts`, só ADIÇÕES — funções
+    puras, sem quebrar contratos existentes):** novos `PeriodKind`
+    (`'week'|'month'|'year'`), `dayKeysForPeriod`, `heatmapEndKeyForPeriod` e
+    `heatmapWeeksForPeriod`. Todas usam partes LOCAIS de data (sem `toISOString`/
+    UTC). Convenção: semana = domingo..sábado (estilo GitHub), mês = dia 1 ao
+    último via `new Date(y, m+1, 0)`, ano = 1/jan a 31/dez; o `endKey` NUNCA cai no
+    futuro. Também `dominantCategoryForDay` (categoria com mais horas no dia,
+    desempate determinístico = primeira categoria na ordem de inserção das
+    entries; `null` em dia vazio). Com testes.
+  - **FEAT-002 (`Heatmap.tsx`, `palette.ts`):** sem filtro de categoria, cada
+    célula usa a cor da categoria DOMINANTE do dia (o nível de intensidade vem do
+    total do dia); com filtro, usa a cor da categoria filtrada. Escala de
+    intensidade em `palette.ts` reforçada (200/400/600/800 no claro, espelhado no
+    escuro) para degraus mais distintos; nível 0 = `bg-muted`; classes Tailwind
+    LITERAIS (não concatenadas em runtime). Células maiores (12→16px, `h-4 w-4`),
+    gap maior (3→4px, `gap-1`), anel visível (`ring-1 ring-inset ring-black/10
+    dark:ring-white/10`), realce do dia de HOJE (`ring-2 ring-ring`) e rótulos de
+    mês/dia realinhados. Legenda "Menos → Mais" (5 níveis, `role=img`, `aria-label`
+    pt-BR) que comunica a ESCALA de intensidade — usa a escala neutra quando não há
+    filtro, por isso pode diferir da cor por célula (decisão intencional,
+    documentada). Refinamento `83fcd05`: a cor dominante passou a ser pré-agregada
+    UMA vez por mudança de `entries` (índice memoizado dia→categoria no `Heatmap`),
+    em vez de varrer todas as entries por célula — evita custo O(dias × entries) a
+    cada render. Contratos preservados: `data-day`, `data-level`, ARIA de grade
+    (`role=grid/row/rowheader/gridcell`, 7 `rowheaders` Domingo..Sábado) e tooltip
+    `dd/mm/aaaa` + detalhamento por categoria.
+  - **FEAT-003 (`PeriodFilter.tsx` novo + `PlannerApp.tsx`):** filtro de período
+    Semana/Mês/Ano (select nativo acessível, `Label` "Período", pt-BR, no estilo do
+    `ActivityFilter`) ao lado do filtro de atividade. Padrão = "Ano" (reproduz a
+    visão anual de ~53 semanas, sem regressão). `Heatmap` e `Summary` passam a
+    considerar apenas a janela corrente (terminando em hoje): `endKey =
+    heatmapEndKeyForPeriod`, `weeks = heatmapWeeksForPeriod`, e `windowDayKeys`
+    derivado das MESMAS colunas de `buildHeatmapWeeks(endKey, weeks)` para
+    concordância EXATA entre o heatmap e o resumo.
+  - **Dependências:** NENHUMA adicionada (`package.json`/`package-lock.json`
+    inalterados).
+  - **Validação:** registro npm em HTTP 403 nesta sandbox, sem `node_modules`,
+    então sem `npm test`/`build`/`typecheck`/`lint` local (AGENTS.md §5); validação
+    por revisão de código + código correto por construção. Revisão semântica v1
+    aprovada (APPROVED, 2 observações não bloqueantes — a de performance já
+    resolvida no `83fcd05`). CI (Node 22) é o gate autoritativo.
+  - **Pendências / a confirmar:** confirmar visualmente no preview/CI o contraste
+    dos novos degraus de cor nos temas claro e escuro; a legenda, sem filtro, usa a
+    escala neutra de propósito (comunica intensidade, não atividade).
+
 - **2026-12-31** — **Correção de SCHEMA do `.gitleaks.toml`: `[allowlist]`
   SINGULAR com `commits` (PR #4).** Na branch `issue/planner-horas-trabalhadas`,
   o job "Varredura de segredos (gitleaks)" (8.24.3) continuava acusando 1 leak

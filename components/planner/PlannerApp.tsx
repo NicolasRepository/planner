@@ -6,6 +6,7 @@ import { ActivityFilter } from '@/components/planner/ActivityFilter';
 import { CategoryManager } from '@/components/planner/CategoryManager';
 import { EntryForm } from '@/components/planner/EntryForm';
 import { Heatmap } from '@/components/planner/Heatmap';
+import { PeriodFilter } from '@/components/planner/PeriodFilter';
 import { Summary } from '@/components/planner/Summary';
 import {
   Card,
@@ -13,7 +14,12 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { buildHeatmapWeeks, toDayKey } from '@/lib/planner/date';
+import {
+  type PeriodKind,
+  buildHeatmapWeeks,
+  heatmapEndKeyForPeriod,
+  heatmapWeeksForPeriod,
+} from '@/lib/planner/date';
 import { createPlannerRepository } from '@/lib/planner/create-repository';
 import {
   type AsyncPlannerRepository,
@@ -33,7 +39,12 @@ export interface PlannerAppProps {
    * com o storage, só com esta interface.
    */
   repository?: AsyncPlannerRepository;
-  /** Número de colunas-semana do heatmap. Padrão: 53 (um ano). */
+  /**
+   * Número de colunas-semana do heatmap usado como FALLBACK de compatibilidade.
+   * A janela real é derivada do período escolhido (ver `period`); esta prop só
+   * entra em cena caso o cálculo do período degenere para 0 colunas. Padrão: 53
+   * (um ano), que coincide com o período padrão 'year'.
+   */
   weeks?: number;
 }
 
@@ -71,6 +82,9 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
   const [filterCategoryId, setFilterCategoryId] = React.useState<string | null>(
     null,
   );
+  // Período da janela exibida. Padrão 'year' reproduz a visão anual atual
+  // (~53 semanas) sem regressão; 'week'/'month' restringem à janela corrente.
+  const [period, setPeriod] = React.useState<PeriodKind>('year');
 
   // Carrega do repositório apenas no cliente, após a primeira montagem, para
   // que o HTML do servidor e o da primeira renderização do cliente coincidam.
@@ -130,20 +144,36 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
     }
   }, [state.categories, filterCategoryId]);
 
-  const endKey = React.useMemo(() => toDayKey(new Date()), []);
+  // Janela derivada do período escolhido (FEAT-001). `endKey` nunca cai no
+  // futuro (heatmapEndKeyForPeriod limita em hoje) e `weeksForPeriod` conta as
+  // colunas-semana necessárias. O período 'year' reproduz a visão anual atual
+  // (~53 semanas). A prop `weeks` fica como fallback de compatibilidade: é
+  // usada apenas quando o cálculo do período degenera (0 colunas), o que não
+  // deve acontecer porque heatmapWeeksForPeriod garante ao menos 1.
+  const endKey = React.useMemo(
+    () => heatmapEndKeyForPeriod(period, new Date()),
+    [period],
+  );
+  const weeksForPeriod = React.useMemo(
+    () => heatmapWeeksForPeriod(period, new Date()) || weeks,
+    [period, weeks],
+  );
 
   // Janela renderizada pelo heatmap (as mesmas colunas/dias). Compartilhada com
   // o Summary para que o "Resumo do período" some exatamente o que o heatmap
-  // mostra, sem lançamentos fora da janela.
+  // mostra, sem lançamentos fora da janela. Derivamos das MESMAS colunas de
+  // buildHeatmapWeeks(endKey, weeksForPeriod) que alimentam o Heatmap, garantindo
+  // concordância EXATA entre heatmap e resumo (inclusive as células vazias da
+  // semana corrente, que ficam de fora por serem '').
   const windowDayKeys = React.useMemo(() => {
     const keys = new Set<string>();
-    for (const column of buildHeatmapWeeks(endKey, weeks)) {
+    for (const column of buildHeatmapWeeks(endKey, weeksForPeriod)) {
       for (const dayKey of column) {
         if (dayKey !== '') keys.add(dayKey);
       }
     }
     return keys;
-  }, [endKey, weeks]);
+  }, [endKey, weeksForPeriod]);
 
   const handleAddCategory = React.useCallback(
     (name: string, color: PaletteColor) => {
@@ -197,20 +227,23 @@ export function PlannerApp({ repository, weeks = 53 }: PlannerAppProps) {
         </div>
       )}
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <CardTitle>Atividade ao longo do tempo</CardTitle>
-          <ActivityFilter
-            categories={state.categories}
-            selectedId={filterCategoryId}
-            onChange={setFilterCategoryId}
-          />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <PeriodFilter value={period} onChange={setPeriod} />
+            <ActivityFilter
+              categories={state.categories}
+              selectedId={filterCategoryId}
+              onChange={setFilterCategoryId}
+            />
+          </div>
         </CardHeader>
         <CardContent>
           <Heatmap
             entries={state.entries}
             categories={state.categories}
             endKey={endKey}
-            weeks={weeks}
+            weeks={weeksForPeriod}
             categoryId={filterCategoryId}
           />
         </CardContent>

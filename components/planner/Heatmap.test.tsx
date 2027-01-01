@@ -94,6 +94,30 @@ describe('Heatmap', () => {
     expect(screen.getAllByRole('gridcell')).toHaveLength(11);
   });
 
+  it('sem filtro, colore a célula pela cor da categoria dominante do dia', () => {
+    // No dia 03/01 há 3h de "Estudos" (blue) e 1h de "Projeto" (green). Sem
+    // filtro, a célula deve usar uma classe da escala azul (não verde nem a
+    // neutra emerald).
+    const entries: TimeEntry[] = [
+      { id: 'e1', categoryId: 'c1', date: '2024-01-03', hours: 3 },
+      { id: 'e2', categoryId: 'c2', date: '2024-01-03', hours: 1 },
+    ];
+    renderWithProviders(
+      <Heatmap
+        entries={entries}
+        categories={categories}
+        endKey="2024-01-06"
+        weeks={4}
+      />
+    );
+    const cell = document.querySelector('[data-day="2024-01-03"]');
+    expect(cell).not.toBeNull();
+    const className = cell?.className ?? '';
+    expect(className).toMatch(/\bbg-blue-/);
+    expect(className).not.toMatch(/\bbg-green-/);
+    expect(className).not.toMatch(/\bbg-emerald-/);
+  });
+
   it('escala a intensidade pela janela visível, ignorando dias fora dela', () => {
     // Um dia dentro da janela com 2h e um dia MUITO fora da janela com 100h.
     // O dia de 100h não pode achatar a cor do dia visível: com o max limitado à

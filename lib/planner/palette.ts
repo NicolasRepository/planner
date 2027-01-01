@@ -26,63 +26,70 @@ const SWATCH: Record<PaletteColor, string> = {
  * Escala de intensidade (0..4) por cor. O nível 0 é um cinza neutro (dia sem
  * horas), e os níveis 1..4 vão do tom claro ao forte da cor, legível em tema
  * claro e escuro.
+ *
+ * Os degraus usam tons 200/400/600/800 no tema claro e variantes espelhadas
+ * 900/700/500/300 no tema escuro. Saltar de 200 em 200 (em vez de
+ * 200/300/400/600) deixa os níveis 1..4 visivelmente distintos, e o
+ * espelhamento no escuro mantém o nível 4 como o tom mais forte em ambos os
+ * temas. Todas as classes são literais estáticas, para o scanner do Tailwind.
  */
 const INTENSITY: Record<PaletteColor, [string, string, string, string, string]> =
   {
     blue: [
       'bg-muted',
       'bg-blue-200 dark:bg-blue-900',
-      'bg-blue-300 dark:bg-blue-700',
-      'bg-blue-400 dark:bg-blue-600',
-      'bg-blue-600 dark:bg-blue-400',
+      'bg-blue-400 dark:bg-blue-700',
+      'bg-blue-600 dark:bg-blue-500',
+      'bg-blue-800 dark:bg-blue-300',
     ],
     green: [
       'bg-muted',
       'bg-green-200 dark:bg-green-900',
-      'bg-green-300 dark:bg-green-700',
-      'bg-green-400 dark:bg-green-600',
-      'bg-green-600 dark:bg-green-400',
+      'bg-green-400 dark:bg-green-700',
+      'bg-green-600 dark:bg-green-500',
+      'bg-green-800 dark:bg-green-300',
     ],
     orange: [
       'bg-muted',
       'bg-orange-200 dark:bg-orange-900',
-      'bg-orange-300 dark:bg-orange-700',
-      'bg-orange-400 dark:bg-orange-600',
-      'bg-orange-600 dark:bg-orange-400',
+      'bg-orange-400 dark:bg-orange-700',
+      'bg-orange-600 dark:bg-orange-500',
+      'bg-orange-800 dark:bg-orange-300',
     ],
     purple: [
       'bg-muted',
       'bg-purple-200 dark:bg-purple-900',
-      'bg-purple-300 dark:bg-purple-700',
-      'bg-purple-400 dark:bg-purple-600',
-      'bg-purple-600 dark:bg-purple-400',
+      'bg-purple-400 dark:bg-purple-700',
+      'bg-purple-600 dark:bg-purple-500',
+      'bg-purple-800 dark:bg-purple-300',
     ],
     red: [
       'bg-muted',
       'bg-red-200 dark:bg-red-900',
-      'bg-red-300 dark:bg-red-700',
-      'bg-red-400 dark:bg-red-600',
-      'bg-red-600 dark:bg-red-400',
+      'bg-red-400 dark:bg-red-700',
+      'bg-red-600 dark:bg-red-500',
+      'bg-red-800 dark:bg-red-300',
     ],
     teal: [
       'bg-muted',
       'bg-teal-200 dark:bg-teal-900',
-      'bg-teal-300 dark:bg-teal-700',
-      'bg-teal-400 dark:bg-teal-600',
-      'bg-teal-600 dark:bg-teal-400',
+      'bg-teal-400 dark:bg-teal-700',
+      'bg-teal-600 dark:bg-teal-500',
+      'bg-teal-800 dark:bg-teal-300',
     ],
   };
 
 /**
- * Cor neutra usada no heatmap quando não há filtro de categoria (visão
- * combinada de todas as atividades). Segue a estética "verde GitHub".
+ * Cor neutra usada no heatmap quando não há filtro de categoria E o dia não tem
+ * categoria dominante resolvível (ex.: dia sem horas). Segue a estética "verde
+ * GitHub" com os mesmos degraus 200/400/600/800 (espelhados no escuro).
  */
 const NEUTRAL_INTENSITY: [string, string, string, string, string] = [
   'bg-muted',
   'bg-emerald-200 dark:bg-emerald-900',
-  'bg-emerald-300 dark:bg-emerald-700',
-  'bg-emerald-400 dark:bg-emerald-600',
-  'bg-emerald-600 dark:bg-emerald-400',
+  'bg-emerald-400 dark:bg-emerald-700',
+  'bg-emerald-600 dark:bg-emerald-500',
+  'bg-emerald-800 dark:bg-emerald-300',
 ];
 
 /** Classe de fundo sólido do swatch de uma cor da paleta. */
